@@ -43,3 +43,7 @@ rfb_unificado,zip_convenio,dados_siconv/siconv_convenio.csv.zip,2/12/2026
 rfb_unificado,zip_emendas,dados_siconv/siconv_emenda.csv.zip,5/15/2026
 rfb_unificado,filtro_query_rfb,mes = '1',2/12/2026
 rfb_unificado,filtro_query_rfb,ano = '2026',2/12/2026
+rfb_unificado,url_cnes,https://s3.sa-east-1.amazonaws.com/ckan.saude.gov.br/CNES/cnes_estabelecimentos_json.zip,12/10/2026
+rfb_unificado,zip_cnes,cnes_raw.zip,12/10/2026
+rfb_unificado,referer_cnes,https://dadosabertos.saude.gov.br/,12/10/2026
+rfb_unificado,url_pagina_cnes,https://dadosabertos.saude.gov.br/dataset/cnes-cadastro-nacional-de-estabelecimentos-de-saude,12/10/2026
