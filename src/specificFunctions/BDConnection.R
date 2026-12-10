@@ -78,7 +78,7 @@ AtualizaDados <- function(Conexao,
   # Verifica se a coluna 'temp_var' está na tabela (possível sujeira de 
   # atualizações incompletas). Se a coluna estiver lá, deleta.
   if('temp_var' %in% names(DadosAntigos)) {
-    dbExecute(conexao_mosc, 
+    dbExecute(Conexao, 
               glue(
                 "ALTER TABLE {Table_NameAntigo} ",
                 "DROP COLUMN IF EXISTS temp_var;"
@@ -358,205 +358,124 @@ AtualizaDados <- function(Conexao,
   # Atualiza a tabela, para evitar problemas:
   message("Atualizando novamente os dados da tabela do BD")
   
-  DadosAntigos <- dbGetQuery(Conexao, 
-                             paste0("SELECT * FROM ",
-                                    Table_NameAntigo,
-                                    # " LIMIT 500", 
-                                    ";"))
-
-  # Atualiza coluna a coluna, usando a estratégia da tabela
-  # intermediária.
-  for (col in Att_Cols) {
-    # col <- Att_Cols[2]
-    # print(col)
-    
-    message("Atualizando coluna ", col)
-    
-    # Variável que será atualizada com o nome padronizado
-    DadosNovos <- as_tibble(DadosNovos)
-    DadosCheck <- DadosNovos[, c(Chave, col)]
-    names(DadosCheck) <- c(Chave, "Dado")
-    
-    # Tabela temporária para inserir os dados atualizados
-    DadosUpdate <- tibble(.rows = nrow(DadosAntigos))
-    DadosUpdate[[Chave]] <- DadosAntigos[[Chave]]
-    DadosUpdate[["Dado_Old"]] <- DadosAntigos[[col]]
-    
-    # Tratamento especial das variáveis geográficas
-    if(col %in% GeoVar) {
-      
-      # Problema de variáveis com MAIÙSCULA
-      DadosCheck[["geo_dado"]] <- DadosCheck[["Dado"]]
-      
-      ## Tabela temporária para formatar dados geográficos
-      if(dbExistsTable(Conexao, "geo_temp")) dbRemoveTable(Conexao, "geo_temp")
-      
-      # Insere tabela temporia para executar a codificação do PostGIS
-      dbWriteTable(Conexao, "geo_temp", 
-                   select(DadosCheck, 
-                          all_of(Chave), geo_dado))
-      
-      # Usa função do PostGis para formatar a variável geográfica:
-      x <- dbGetQuery(Conexao, "SELECT public.ST_GeomFromText(geo_dado, 4674) FROM geo_temp;")
-      DadosCheck[["Dado"]] <- x$st_geomfromtext
-      DadosCheck[["geo_dado"]] <- NULL
-      rm(x)
-      
-      # Remove tabela temporária
-      if(dbExistsTable(Conexao, "geo_temp")) dbRemoveTable(Conexao, "geo_temp")
-      
-      
-    }  
-
-    DadosUpdate <- DadosUpdate %>% 
-      left_join(DadosCheck, by = Chave) %>% 
-      mutate(Atualiza = case_when(
-        
-        # Regras para atualizar linhas:
-        
-        ## O dado novo não por der NA
-        is.na(Dado) ~ FALSE, 
-        
-        ## Se o dado novo não for NA e o antigo sim
-        !is.na(Dado) & is.na(Dado_Old) ~ TRUE,
-        
-        # Se os dados forem iguais, não precisa atualizar
-        Dado == Dado_Old ~ FALSE,
-        
-        # Vou deixar isso aqui para os outros casos:
-        TRUE ~ TRUE), 
-        
-        temp_var = ifelse(Atualiza, Dado, Dado_Old)) %>% 
-      
-      # select(all_of(Chave), temp_var) %>% 
-      select(everything())
-    
-    if(sum(DadosUpdate$Atualiza) > 0) {
-      
-      message(sum(DadosUpdate$Atualiza), 
-              " linhas serão atualizadas")
-      
-      # Corrige a formatação do dado de data
-      if(is.Date(DadosUpdate$Dado_Old)) {
-        DadosUpdate$temp_var <- as_date(DadosUpdate$temp_var)
-      }
-      
-      # table(DadosUpdate$temp_var, useNA = "always")
-      
-      if(samples) {
-        # Amostra de linhas atualizadas
-        LinhasAtualizadas <- DadosUpdate %>% 
-          dplyr::filter(Atualiza)
-        
-        SampleUpdate <- LinhasAtualizadas %>% 
-          slice(sample(seq_len(nrow(LinhasAtualizadas)), 
-                       min(20, nrow(LinhasAtualizadas)))) %>% 
-          select(all_of(Chave), Dado, Dado_Old)
-        
-        message("Amostra de linhas atualizadas da coluna ", col, ": ")
-        print(SampleUpdate)
-        rm(SampleUpdate, LinhasAtualizadas)
-      }
-      
-      ## Faz upload da tabela temporária com as linhas de atualização
-      if(dbExistsTable(Conexao, "update_temp")) dbRemoveTable(Conexao, "update_temp")
-      
-      dbWriteTable(Conexao, "update_temp", 
-                   select(DadosUpdate, 
-                          all_of(Chave), temp_var))
-      # teste <- dbGetQuery(Conexao, "SELECT * FROM update_temp")
-      # View(teste)
-      # table(teste$temp_var, useNA = "always")
-      
-      # Faz umm join desta tabela com os dados antigos
-      
-      # Deleta a coluna, se ela existir:
-      query_DropCol <- paste0("ALTER TABLE ", Table_NameAntigo, 
-                              " DROP COLUMN IF EXISTS temp_var;")
-      
-      if("temp_var" %in% names(DadosAntigos)) {
-        dbExecute(Conexao, query_DropCol)
-      }
-      
-      # Pega o tipo de variável a ser criado:
-      QueryGetInformation <- paste0("SELECT *", "\n",
-                                    "FROM information_schema.columns", "\n",
-                                    "WHERE table_name = 'update_temp';")
-      # cat(QueryGetInformation)
-      ColTypes <- dbGetQuery(Conexao, QueryGetInformation)
-      VarType <- ColTypes$data_type[ColTypes$column_name == "temp_var"]
-      
-      # Cria coluna na tabela de dados antigos
-      query_AddCol <- paste0("ALTER TABLE ", Table_NameAntigo, 
-                             " ADD COLUMN temp_var ",  
-                             toupper(VarType), 
-                             ";")
-      
-      # Retira os Triggers para poder atualizar mais rápido
-      
-      # Desativar ESTRITAMENTE o que estava ativo
-      for(trig in triggers_ativos) {
-        dbExecute(Conexao, 
-                  glue("ALTER TABLE {Table_NameAntigo} DISABLE TRIGGER {trig};"))
-      }
-      rm(trig)
-      
-      ## Cria Coluna
-      dbExecute(Conexao, query_AddCol)
-      
-      rm(QueryGetInformation, ColTypes, VarType, query_AddCol)
-      
-      # Insere a coluna com as linhas para deletar
-      query_JoinUpdate <- paste0("UPDATE ", Table_NameAntigo, "\n",
-                                 " SET temp_var = update_temp.temp_var", "\n",
-                                 " FROM update_temp", "\n",
-                                 " WHERE ", Table_NameAntigo, ".", Chave,
-                                 " = update_temp.", Chave,
-                                 ";")
-      # cat(query_JoinUpdate)
-      
-      
-      # Executa a inserção das colunas
-      dbExecute(Conexao, query_JoinUpdate)
-      
-      # Determina a atualização da coluna com base no valor de temp_var
-      query_UpdateCol <- paste0("UPDATE ", Table_NameAntigo, "\n",
-                                " SET ", col, " = temp_var",
-                                ";")
-      # cat(query_UpdateCol)
-      
-      # query_DeleteRows
-      LinhasAtualizadas <- dbExecute(Conexao, query_UpdateCol)
-      
-      message("Linhas atualizadas na coluna ", col)
-      
-      # Deleta a coluna criada
-      dbExecute(Conexao, query_DropCol)
-      
-      
-      # Reativa exatamente os mesmos triggers que desligamos.
-      for (trig in triggers_ativos) {
-        dbExecute(Conexao, 
-                  glue("ALTER TABLE {Table_NameAntigo} ENABLE TRIGGER {trig};"))
-      }
-      rm(trig)
-
-      # Remove a tabela update_temp
-      if(dbExistsTable(Conexao, "update_temp")) {
-        dbRemoveTable(Conexao, "update_temp")
-      }
-      
-      # ls()
-      rm(query_UpdateCol, query_DropCol, query_JoinUpdate, 
-         LinhasAtualizadas)
-      
-    } else {
-      message("Não há linhas na coluna '", col, 
-              "' para serem atualizadas.")
-    }
-    rm(DadosCheck, DadosUpdate)
+  # Lê apenas a chave e as colunas comparáveis (geometrias são
+  # comparadas no próprio banco, pois estão em outro formato).
+  ColsLeitura <- setdiff(c(Chave, Att_Cols), GeoVar)
+  TabelaSQL <- dbQuoteIdentifier(Conexao, Table_NameAntigo)
+  ChaveSQL <- dbQuoteIdentifier(Conexao, Chave)
+  
+  DadosAntigos <- dbGetQuery(
+    Conexao, 
+    paste0("SELECT ", 
+           paste(dbQuoteIdentifier(Conexao, ColsLeitura), collapse = ", "),
+           " FROM ", TabelaSQL, ";"))
+  
+  # Garante uma única linha por chave nos dados novos
+  DadosNovos <- as_tibble(DadosNovos)
+  DadosNovos <- DadosNovos[!duplicated(DadosNovos[[Chave]]), ]
+  
+  # Retorna o tipo SQL de uma coluna da tabela
+  TipoColuna <- function(coluna) {
+    dbGetQuery(
+      Conexao, 
+      paste0("SELECT format_type(atttypid, atttypmod) AS tipo ",
+             "FROM pg_attribute WHERE attrelid = ", 
+             dbQuoteLiteral(Conexao, Table_NameAntigo), "::regclass ",
+             "AND attname = ", dbQuoteLiteral(Conexao, coluna), ";"))$tipo
   }
-  rm(col)
+  TipoChave <- TipoColuna(Chave)
+  
+  TamanhoLote <- 5000
+  
+  # Desativa os triggers ativos durante toda a atualização
+  for(trig in triggers_ativos) {
+    dbExecute(Conexao, 
+              glue("ALTER TABLE {Table_NameAntigo} DISABLE TRIGGER {trig};"))
+  }
+  
+  tryCatch({
+    
+    # Atualiza coluna a coluna com UPDATE ... FROM (VALUES ...), sem
+    # criar tabelas ou colunas auxiliares.
+    for (col in Att_Cols) {
+      
+      message("Atualizando coluna ", col)
+      
+      EhGeo <- col %in% GeoVar
+      ColSQL <- dbQuoteIdentifier(Conexao, col)
+      
+      Chaves <- DadosNovos[[Chave]]
+      Valores <- DadosNovos[[col]]
+      
+      # Regras: dado novo não pode ser NA e deve diferir do antigo
+      Atualiza <- !is.na(Valores) & Chaves %in% DadosAntigos[[Chave]]
+      
+      if(!EhGeo) {
+        Antigo <- DadosAntigos[[col]][match(Chaves, DadosAntigos[[Chave]])]
+        Atualiza <- Atualiza & (is.na(Antigo) | Valores != Antigo)
+      }
+      Atualiza <- which(Atualiza)
+      
+      if(length(Atualiza) == 0) {
+        message("Não há linhas na coluna '", col, 
+                "' para serem atualizadas.")
+        next
+      }
+      
+      if(EhGeo) {
+        ExprNovo <- "public.ST_GeomFromText(v.val, 4674)"
+      } else {
+        ExprNovo <- paste0("v.val::", TipoColuna(col))
+        
+        if(samples) {
+          message("Amostra de linhas atualizadas da coluna ", col, ": ")
+          Amostra <- Atualiza[sample(length(Atualiza), 
+                                     min(20, length(Atualiza)))]
+          print(tibble(!!Chave := Chaves[Amostra], 
+                       Dado = Valores[Amostra], 
+                       Dado_Old = Antigo[Amostra]))
+          rm(Amostra)
+        }
+      }
+      
+      Lotes <- split(Atualiza, ceiling(seq_along(Atualiza) / TamanhoLote))
+      LinhasAtualizadas <- 0
+      
+      for (Lote in Lotes) {
+        
+        LinhasValores <- paste0(
+          "(", dbQuoteLiteral(Conexao, Chaves[Lote]), ", ",
+          dbQuoteLiteral(Conexao, as.character(Valores[Lote])), ")",
+          collapse = ",\n")
+        
+        QueryUpdate <- paste0(
+          "UPDATE ", TabelaSQL, " AS t\n",
+          "SET ", ColSQL, " = ", ExprNovo, "\n",
+          "FROM (VALUES\n", LinhasValores, "\n) AS v(chave, val)\n",
+          "WHERE t.", ChaveSQL, " = v.chave::", TipoChave, "\n",
+          "AND t.", ColSQL, " IS DISTINCT FROM ", ExprNovo, ";")
+        
+        LinhasAtualizadas <- LinhasAtualizadas + 
+          dbExecute(Conexao, QueryUpdate)
+      }
+      
+      message(LinhasAtualizadas, " linhas atualizadas na coluna ", col)
+      
+      rm(EhGeo, ColSQL, Chaves, Valores, Atualiza, Lotes, LinhasAtualizadas,
+         ExprNovo)
+      if(exists("Antigo", inherits = FALSE)) rm(Antigo)
+    }
+    
+  }, finally = {
+    # Reativa exatamente os mesmos triggers que desligamos.
+    for (trig in triggers_ativos) {
+      dbExecute(Conexao, 
+                glue("ALTER TABLE {Table_NameAntigo} ENABLE TRIGGER {trig};"))
+    }
+  })
+  rm(trig, TabelaSQL, ChaveSQL, TipoChave, TamanhoLote, ColsLeitura, 
+     TipoColuna)
+  suppressWarnings(rm(col, Lote, LinhasValores, QueryUpdate))
   
   
   # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

@@ -9,7 +9,9 @@ keys/*
 backup_files/*
 !backup_files/flag.txt
 input_files_next/*
+cache_geocodebr/*
 !backup_files/modelos_Input.xlsm
 /backup_files
 tab_auxiliares/~$IndicadoresAreaAtuacaoOSC.xlsx
 .positai
+.posit/assistant

@@ -166,6 +166,7 @@ if(is.null(definicoes$data_dados_referencia) |
     pull(nomes)
   
   message("Início da busca: ", agora())
+  
   data_mais_recente <- try(dbGetQuery(conexao_rfb, 
                                       glue("SELECT MAX(data_situacao_cadastral) ", 
                                            "FROM {tabela_estabelecimentos_rfb}",

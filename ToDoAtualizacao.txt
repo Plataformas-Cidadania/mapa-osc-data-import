@@ -2,6 +2,22 @@
 
 To do:
 
+	-Baixar cadastros e certificados:
+		-CEBAS - Educação:
+			-https://dados.gov.br/dados/organizacoes/visualizar/ministerio-da-educacao
+		-CEBAS - Saúde
+
+		-CEBAS - Assistência Social
+			-https://dados.gov.br/dados/conjuntos-dados/certificacao-de-entidades-beneficentes-de-assistencia-social---cebas
+
+		-CNEAS
+		-CNES
+			-https://dadosabertos.saude.gov.br/dataset/cnes-cadastro-nacional-de-estabelecimentos-de-saude
+
+		-SALIC (cultura)
+		-CADSOL
+		-OSCIP
+
 	-Pedir para fazer um espelho do banco de dados de produção no banco de dados de homologação
 
 	-Verificar se os novos dados da RFB estão disponíveis
@@ -15,11 +31,6 @@ To do:
 	-Alterar 'definicoes$tx_att_comentarios'
 
 	-Verificar e alterar 'tab_auxiliares/CamposAtualizacao'
-
-	-Inserir os arquivos necessários em 'input_files_next':
-		-Para cada certificação:
-			-Inserir dados segundo 'input_files_next/modelos_Input'
-
 
 
 	-Fazer atualização no banco de homologação, como teste:
@@ -35,3 +46,16 @@ To do de aprimoramento no código:
 	-Checar atualizações em '10d_insere_transfere_gov.R'
 
 	-Omitir OSC com restrições de publicidade por questões de segurança (XXXXX nos campos de contato, como telefone, endereço CEP etc)
+
+
+	-Cadastros e certificados:
+
+		-CEBAS - Educação
+		-CEBAS - Saúde
+		-CEBAS - Assistência Social
+		-CNEAS
+		-CNES
+		-SALIC (cultura)
+		-CADSOL
+		-OSCIP
+

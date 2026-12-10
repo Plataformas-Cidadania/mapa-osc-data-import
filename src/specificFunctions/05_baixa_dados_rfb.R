@@ -129,9 +129,6 @@ if( !(11 %in% processos_att_atual) ) {
     
   rm(CamposAtualizacao)
   
-
-  
-  
   # Baixa dados da RFB
   
   # Query para resgatar ao mesmo tempo dados de empresas e estabelecimentos
@@ -197,7 +194,7 @@ SELECT * FROM {tabela_empresas_rfb}
   
   message("Início da busca: ", agora())
   for (j in seq_along(split_CNPJ) ) {
-    # j <- 5
+    # j <- 1
     
     message(j, "/", length(split_CNPJ))
     
@@ -206,9 +203,9 @@ SELECT * FROM {tabela_empresas_rfb}
       paste0("'", ., "'")
     
     query_j <- glue("
-    WITH lista_procura AS (SELECT unnest(ARRAY[{x_j}]) AS cnpj)
+    WITH lista_procura AS (SELECT unnest(ARRAY[{x_j}]) AS cnpjs)
 SELECT e.* FROM {tabela_estabelecimentos_rfb} e
-INNER JOIN lista_procura lp ON e.{campo_cnpj} = lp.cnpj
+INNER JOIN lista_procura lp ON e.{campo_cnpj} = lp.cnpjs
 WHERE {filtrorfb_2};"
     )
     rm(x_j)
@@ -218,6 +215,7 @@ WHERE {filtrorfb_2};"
     message("Início do ciclo ", j, ":   ", agora())
     data_j <- dbGetQuery(conexao_rfb, query_j)
     message("Fim do ciclo ", j, ":   ", agora())
+    
     
     # Corrige nomes duplicados:
     data_j <- fix_duplicate_names(data_j, alert = FALSE)
@@ -232,7 +230,28 @@ WHERE {filtrorfb_2};"
   rm(tabela_empresas_rfb, tabela_estabelecimentos_rfb, campo_cnpj, 
      campo_natureza_juridica, natjur_nao_lucrativo, filtros_rfb)
   
+  # se a coluna 'cnpj' não existir, cria variável vazia
+  if ( !( "cnpj" %in% colnames(estabelecimentos_df) ) ) {
+    estabelecimentos_df <- estabelecimentos_df |> 
+      mutate(cnpj = NA_character_)
+  }
+  
+  # Reconstitui o campo do cnpj (caso necessário)
+  estabelecimentos_df <- estabelecimentos_df |>
+    mutate(
+      cnpj = if_else(str_trim(cnpj) == "", NA_character_, cnpj),
+      cnpj = if_else( is.na(cnpj),
+        str_c(
+          str_pad(as.character(cnpj_basico), 8, pad = "0"),
+          str_pad(as.character(cnpj_ordem),  4, pad = "0"),
+          str_pad(as.character(cnpj_dv),     2, pad = "0")
+        ),
+        cnpj
+      )
+    )
+
   # names(estabelecimentos_df)
+  # View(estabelecimentos_df)
   # names(empresas_df)
   
   tb_JoinOSC <- estabelecimentos_df %>% 

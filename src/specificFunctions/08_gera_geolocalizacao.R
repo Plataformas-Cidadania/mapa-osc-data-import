@@ -18,7 +18,6 @@
 
 library(geocodebr)
 
-
 ## Inputs:
 # definicoes
 
@@ -49,6 +48,60 @@ if( !(91 %in% processos_att_atual) ) {
     id_att = id_presente_att, 
     id_processo = 9, 
     processo_nome = "Extrai localização das OSC")
+  
+  # Cache do geocodebr ####
+  # Objetivo: fixar a pasta de cache do CNEFE no projeto, para que os dados
+  # sejam baixados uma única vez e reaproveitados nas próximas sessões.
+  
+  # Pasta de cache dentro do projeto
+  pasta_cache_geo <- file.path(getwd(), "cache_geocodebr")
+  
+  # Cria a pasta com R base (fs::dir_create pode falhar com EPERM quando o
+  # perfil do usuário está remapeado ou sem acesso a 'D:/Users')
+  if (!dir.exists(pasta_cache_geo)) {
+    dir.create(pasta_cache_geo, recursive = TRUE)
+  }
+  
+  # Resolve o caminho real (evita gravar letra de unidade mapeada na config)
+  pasta_cache_geo <- normalizePath(pasta_cache_geo, winslash = "/")
+  
+  # Testa se fs::dir_create funciona neste ambiente
+  fs_ok <- tryCatch(
+    {fs::dir_create(pasta_cache_geo); TRUE},
+    error = function(e) FALSE)
+  
+  # Se falhar, troca fs::dir_create por versão em R base (só nesta sessão)
+  if (!fs_ok) {
+    ns_fs <- asNamespace("fs")
+    dir_create_base <- function(path, ..., mode = "u=rwx,go=rx",
+                                recurse = TRUE) {
+      p <- as.character(path)
+      purrr::walk(p[!dir.exists(p)], dir.create, recursive = TRUE)
+      invisible(fs::path(p))
+    }
+    unlockBinding("dir_create", ns_fs)
+    assign("dir_create", dir_create_base, envir = ns_fs)
+    lockBinding("dir_create", ns_fs)
+    rm(ns_fs, dir_create_base)
+  }
+  
+  # A pasta de configuração do pacote também precisa existir
+  dir_config_geo <- dirname(as.character(geocodebr:::cache_config_file))
+  if (!dir.exists(dir_config_geo)) {
+    dir.create(dir_config_geo, recursive = TRUE)
+  }
+  
+  # Registra a pasta de cache
+  geocodebr::definir_pasta_cache(pasta_cache_geo)
+  
+  # Baixa o CNEFE somente se ainda não houver os parquets no cache
+  if (length(list.files(pasta_cache_geo, pattern = "\\.parquet$")) == 0) {
+    geocodebr::download_cnefe(verboso = TRUE)
+  }
+  
+  rm(pasta_cache_geo, fs_ok, dir_config_geo)
+  
+  
   
   # Se o arquivo não estiver carregado, carrega ele.
   if(!(exists("DB_OSC") && "data.frame" %in% class(DB_OSC)) ) {
@@ -133,6 +186,12 @@ if( !(91 %in% processos_att_atual) ) {
       tb_localizacao_old$cnpj[ sample(seq_len(nrow(tb_localizacao_old)), 20) ] %in% 
         DB_OSC$cnpj) > 3 )
   
+  # tb_localizacao_old$cnpj |> 
+  #   sample(20) |> 
+  #   magrittr::is_in(DB_OSC$cnpj) |> 
+  #   is.na(DB_OSC$cnpj) |> sum()
+  
+  
   
   # Seleciona somente os endereços novos ou alterados:
   novos_enderecos_osc <- DB_OSC %>% 
@@ -205,6 +264,8 @@ if( !(91 %in% processos_att_atual) ) {
 
   HorarioInicio <- lubridate::now()
   
+  # Estou aqui !!! #### 
+  # (bug):
   geo_loc <- geocodebr::geocode(
     enderecos = input_busca_geo, 
     campos_endereco = campos, 

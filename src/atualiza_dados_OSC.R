@@ -27,20 +27,20 @@ definicoes <- list()
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 # Schema da Receita Federal de onde iremos retirar os dados:
-definicoes$schema_receita <- "rfb_unificado" # ATUALIZAR AQUI QUANDO CHEGAR NOVOS DADOS
+definicoes$schema_receita <- "rfb_unificado" 
 
 # Escolhe o banco que vai ser atualizado 
 # (escolher entre homologação e produção)
 # As chaves deve estar em: "src/specificFunctions/01_setup_atualizacao.R"
 # Opções: 'Produção' | 'Homologação'
-definicoes$Banco_Atualização <- "Produção" 
+definicoes$Banco_Atualização <- "Homologação" 
 
 # Arquivo JSON com as chaves de acesso ao banco de dados da RFB e da RAIS:
 definicoes$credenciais_rfb <- "keys/rais_2019_MuriloJunqueira.json"
 
 # Adiciona um comentário para a atualização
 definicoes$tx_att_comentarios <- glue::glue(
-  "Atualização com os dados de julho/2026"
+  "Atualização com os dados de outubro/2026"
   )
 
 # Essa atualização é teste? 
@@ -51,7 +51,7 @@ definicoes$att_teste <- FALSE
 definicoes$salva_backup <- TRUE
 
 # Existem novos dados RAIS nesta atualização?
-definicoes$atualiza_RAIS <- FALSE
+definicoes$atualiza_RAIS <- TRUE
 
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -93,14 +93,14 @@ source("src/specificFunctions/07_determinacao_areas_atuacao.R")
 # Gera o arquivo de INPUT de Geolocalização:
 source("src/specificFunctions/08_gera_geolocalizacao.R")
 
+# Insere Dados de cadastros e certificados
+source("src/specificFunctions/08a_cadastros_certificados.R")
+
 # Desmembramento da base RFB
 source("src/specificFunctions/09_desmembramento_base_rfb.R")
 
 # Insere Dados da RAIS
 source("src/specificFunctions/10_insere_dados_rais.R")
-
-# Insere Dados dos certificados
-# source("src/specificFunctions/10b_atualiza_certificados.R")
 
 # Insere Dados do quadro societário
 source("src/specificFunctions/10c_insere_quadro_societario.R")
