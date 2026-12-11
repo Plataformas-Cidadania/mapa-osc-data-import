@@ -7,6 +7,9 @@
 # (m.junqueira@yahoo.com.br; murilo.junqueira@ipea.gov.br)
 
 # Data de Criação do Scrip: 2026-11-05
+ 
+# Referência geral de dados abertos do governo federal:
+#   https://centralpaineis.cgu.gov.br/visualizar/dadosabertos
 
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 # Cadastros e Certificados ####
@@ -334,6 +337,13 @@ if( !(131 %in% processos_att_atual) ) {
     # Insere dados novos dos certificados
     tb_certificado <- bind_rows(tb_certificado, cneas_data_tidy)
     
+    # Move o arquivo de dados CNEAS para 'input_files'
+    file.rename(
+      from = cneas_input_file,
+      to = paste0(diretorio_att, "input_files/", 
+                  str_remove(cneas_input_file, "^input_files_next/"))
+    )
+    
     # Limpa Memória
     # Remove os objetos do CNEAS (os dados já estão em tb_certificado)
     rm(cneas_input_file, cneas_data_raw, cneas_data_tidy,
@@ -345,8 +355,6 @@ if( !(131 %in% processos_att_atual) ) {
   #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
   ## CNES ####
   #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-  
-  # Estou aqui !!!! ####
   
   # Parâmetros (links e nomes de arquivos ficam em CamposAtualizacao.csv):
   CamposAtualizacao <- fread("tab_auxiliares/CamposAtualizacao.csv") %>% 
@@ -432,7 +440,7 @@ if( !(131 %in% processos_att_atual) ) {
   
   message("Processando dados CNES...")
   
-  # Deduplicação do CNES (regra de negócio) ####
+  # Deduplicação do CNES (regra de negócio
   
   # O CNES tem uma linha por estabelecimento, e a mesma organização aparece
   # em vários. Para o MOSC, cada CNPJ aparece uma única vez. O arquivo não
@@ -492,7 +500,7 @@ if( !(131 %in% processos_att_atual) ) {
     distinct(id_osc, .keep_all = TRUE) %>% 
     select(id_osc, dt_inicio_old = dt_inicio_certificado)
   
-  # Arruma os dados (mesmo formato do cneas_data_tidy) ####
+  # Arruma os dados (mesmo formato do cneas_data_tidy)
   cnes_data_tidy <- cnes_data_raw %>% 
     # Mantém só quem está no idControl (universo do MOSC)
     inner_join(idControl, by = "cd_identificador_osc") %>% 
@@ -507,8 +515,8 @@ if( !(131 %in% processos_att_atual) ) {
       cd_municipio = NA_integer_,
       cd_uf = NA_integer_,
       bo_certificado_ativo = TRUE,
-      dt_status_certificado = as_date(dt_att_cnes),
-      dt_dados_certificado = dt_hoje_cnes,
+      dt_status_certificado = dt_hoje_cnes,
+      dt_dados_certificado = as_date(dt_att_cnes),
       
       ft_certificado = "Dados Abertos/CNES",
       ft_inicio_certificado = "Dados Abertos/CNES",
@@ -535,7 +543,7 @@ if( !(131 %in% processos_att_atual) ) {
       dt_dados_certificado
     )
   
-  # Certificados CNES perdidos ####
+  # Certificados CNES perdidos 
   
   # Certificados CNES (cd 10) ainda ativos no MOSC e ausentes no novo
   # carregamento: são encerrados na data de referência dos dados (hoje).
@@ -562,7 +570,7 @@ if( !(131 %in% processos_att_atual) ) {
   
   cnes_data_tidy <- bind_rows(cnes_data_tidy, cnes_perdidos)
   
-  # Chave de identificação ('id_certificado') ####
+  # Chave de identificação ('id_certificado')
   
   assert_that(
     nrow(distinct(cnes_data_tidy, id_osc, cd_certificado)) == 
@@ -595,16 +603,356 @@ if( !(131 %in% processos_att_atual) ) {
   rm(CamposAtualizacao, referer_cnes, url_pagina_cnes, dados_cnes, 
      dt_hoje_cnes, n_cnes_total, n_cnes_desab, cnes_data_raw, 
      dt_inicio_cnes_old, cnes_data_tidy, cnes_ativos_old, cnes_perdidos)
-  
 
-  
-  
-  
   rm(url_cnes, path_destino, json_cnes, con_cnes, dt_att_cnes)
   gc()
   
   
+  #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  ## CEBAS - Educação ####
+  #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
   
+  # TODO : colocar os dados quando eles forem divulgados.
+  
+  #> Parece que o MEC está atrasado na divulgação desses dados, ver na central
+  #> de dados abertos da CGU:
+  # https://centralpaineis.cgu.gov.br/visualizar/dadosabertos
+  
+  # Links interessantes:
+  #> https://dados.gov.br/dados/organizacoes/visualizar/ministerio-da-educacao
+  #> https://www.gov.br/mec/pt-br/acesso-a-informacao/dados-abertos
+  #> https://www.gov.br/mec/pt-br/cebas
+  
+  
+  
+  #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  ## CEBAS - Saúde ####
+  #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  
+  # TODO : verificar se em algum momento essa base vai para o portal de dados
+  # abertos da saúde.
+  
+  # Baixei dados de:
+  # https://siscebas.saude.gov.br/siscebas/consulta-publica-por-cnpj
+  
+  # Estou aqui !!!! ####
+  
+  
+  
+  if( any(
+    str_detect(tolower(input_files), "cebas") &
+    str_detect(tolower(input_files), "saude")
+  ) ) {
+    
+    # Le o arquivo de dados:
+    cebas_saude_input_file <- input_files |> 
+      str_subset(regex("cebas", ignore_case = TRUE)) |> 
+      str_subset(regex("saude", ignore_case = TRUE)) %>%
+      magrittr::extract2(1) %>%
+      paste0("input_files_next/", .)
+    
+    cebas_saude_data_raw <- if( 
+      str_detect(cebas_saude_input_file, "xlsx$|xlsm$|xls$") 
+      ) {
+      
+      # Todas as colunas como texto (datas vêm como dd/mm/aaaa e "-")
+      readxl::read_excel(cebas_saude_input_file, sheet = 1, 
+                         col_types = "text")
+      
+    } else if(str_detect(cebas_saude_input_file, "csv$")) { 
+      
+      fread(cebas_saude_input_file, colClasses = "character")
+      
+    } else {
+      stop("Formato do arquivo do CEBAS-Saúde desconhecido")
+    }
+    
+    # Data de referência do processamento (para vigência do certificado)
+    dt_hoje_cebas_saude <- today(tzone = "America/Sao_Paulo")
+    
+    # Código da fonte de dados CEBAS-Saúde
+    FonteCEBASSaude <- paste0("Ministério da Saúde/SISCEBAS/", 
+                              codigo_presente_att)
+    
+    
+    # Padroniza nomes de variáveis:
+    names(cebas_saude_data_raw) <- tolower(names(cebas_saude_data_raw))
+    
+    campos_cebas_saude <- ConversaoCamposImport |> 
+      filter(tabela == "cebas_saude")
+    
+    for (i in seq_len(nrow(campos_cebas_saude))) {
+      names(cebas_saude_data_raw)[
+        str_detect(names(cebas_saude_data_raw), 
+                   campos_cebas_saude$referencia_original[i])
+      ] <- campos_cebas_saude$nome_padrao[i]
+    }
+    rm(i)
+    
+    assert_that(
+      all(campos_cebas_saude$nome_padrao %in% names(cebas_saude_data_raw)),
+      msg = "CEBAS-Saúde: colunas esperadas ausentes no arquivo"
+    )
+    
+    rm(campos_cebas_saude)
+    
+    # Arruma os dados brutos
+    n_linhas_cebas_saude <- nrow(cebas_saude_data_raw)
+    
+    cebas_saude_data_raw <- cebas_saude_data_raw %>% 
+      mutate(
+        # Padroniza o CNPJ: só dígitos, 14 caracteres (zeros à esquerda)
+        cd_identificador_osc = str_remove_all(cd_identificador_osc, "\\D"),
+        cd_identificador_osc = str_pad(cd_identificador_osc, 
+                                       width = 14, 
+                                       side = "left", 
+                                       pad = "0"),
+        
+        # Datas: "-" (ausente) vira NA
+        across(
+          c(dt_inicio_certificado, dt_inicio_vigencia, 
+            dt_fim_certificado, dt_atualizacao),
+          ~ dmy(str_extract(.x, "\\d{2}/\\d{2}/\\d{4}"))
+        ),
+        
+        # Certificado ativo (regra do MOSC): CEBAS = "SIM", vigência já
+        # iniciada e data final da vigência ainda não passou. Data ausente
+        # (NA) significa que não está ativo.
+        bo_certificado_ativo = coalesce(
+          str_to_upper(str_squish(tx_cebas)) == "SIM" &
+            dt_inicio_vigencia <= dt_hoje_cebas_saude &
+            dt_fim_certificado >= dt_hoje_cebas_saude, 
+          FALSE)
+      )
+    
+    # Checagem: linhas, CNPJs válidos (14 dígitos, não zerados) e duplicados
+    n_cnpj_validos_cebas_saude <- sum(
+      str_detect(cebas_saude_data_raw$cd_identificador_osc, "^\\d{14}$") &
+        cebas_saude_data_raw$cd_identificador_osc != strrep("0", 14)
+    )
+    
+    message(glue(
+      "CEBAS-Saúde: {n_linhas_cebas_saude} linhas lidas, ",
+      "{n_cnpj_validos_cebas_saude} CNPJs válidos, ",
+      "{sum(duplicated(cebas_saude_data_raw$cd_identificador_osc))} ",
+      "CNPJs duplicados e {sum(cebas_saude_data_raw$bo_certificado_ativo)} ",
+      "certificados ativos"
+    ))
+    
+    # O arquivo traz uma linha por CNPJ; não há deduplicação a fazer
+    assert_that(
+      !anyDuplicated(cebas_saude_data_raw$cd_identificador_osc),
+      msg = "CEBAS-Saúde: há CNPJ repetido no arquivo"
+    )
+    
+    # Data dos dados: coluna 'DATA ATUALIZAÇÃO' do arquivo
+    dt_dados_certificado <- max(cebas_saude_data_raw$dt_atualizacao, 
+                                na.rm = TRUE)
+    
+    assert_that(is.finite(dt_dados_certificado),
+                msg = "CEBAS-Saúde: sem data de atualização no arquivo")
+    
+    rm(n_linhas_cebas_saude, n_cnpj_validos_cebas_saude)
+    
+    # Certificados ativos pela nova carga (mesmo formato do cneas_data_tidy)
+    cebas_saude_data_tidy <- cebas_saude_data_raw %>% 
+      filter(bo_certificado_ativo) %>% 
+      mutate(
+        # O início do certificado é a data de publicação do ato
+        dt_dados_certificado = dt_dados_certificado,
+        dt_status_certificado = as_date(definicoes$data_dados_referencia[[1]]),
+        
+        cd_certificado = 3,
+        bo_oficial = TRUE,
+        
+        ft_certificado = FonteCEBASSaude,
+        ft_inicio_certificado = FonteCEBASSaude,
+        ft_fim_certificado = FonteCEBASSaude,
+        ft_municipio = FonteCEBASSaude,
+        ft_uf = FonteCEBASSaude,
+        
+        # Certificado federal: UF e município ficam em branco
+        cd_municipio = NA_real_,
+        cd_uf = NA_real_,
+        id_certificado = NA_integer_
+      ) %>% 
+      
+      # Insere o id_osc e mantém só quem está no universo do MOSC
+      left_join(idControl, by = "cd_identificador_osc") %>% 
+      filter(!is.na(id_osc)) %>% 
+      
+      select(
+        id_certificado,
+        id_osc,
+        cd_certificado,
+        ft_certificado,
+        dt_inicio_certificado,
+        ft_inicio_certificado,
+        dt_fim_certificado,
+        ft_fim_certificado,
+        bo_oficial,
+        cd_municipio,
+        cd_uf,
+        ft_municipio,
+        ft_uf,
+        bo_certificado_ativo,
+        dt_status_certificado,
+        dt_dados_certificado
+      )
+    
+    # Checagem: ativos sem data de publicação (início fica NA, sem inventar)
+    message(glue(
+      "CEBAS-Saúde: {nrow(cebas_saude_data_tidy)} certificados ativos de OSC ",
+      "({sum(is.na(cebas_saude_data_tidy$dt_inicio_certificado))} sem data ",
+      "de publicação)"
+    ))
+    
+    
+    # Certificados CEBAS-Saúde já existentes no banco (cd 3)
+    
+    # Atualiza os registros antigos com base na nova carga. O banco repete
+    # cada linha várias vezes (mesmo id_certificado), então fica uma só.
+    cebas_saude_old <- tb_certificado_old %>% 
+      filter(cd_certificado == 3) %>% 
+      distinct(id_certificado, .keep_all = TRUE)
+    
+    assert_that(
+      !anyDuplicated(cebas_saude_old$id_osc),
+      msg = "CEBAS-Saúde: mais de um certificado antigo por organização"
+    )
+    
+    # Diferença entre datas, tratando NA (TRUE se só um dos lados é NA)
+    dif_data <- function(a, b) coalesce(a != b, xor(is.na(a), is.na(b)))
+    
+    # Datas da nova carga, para as organizações que estão no arquivo
+    cebas_saude_datas_novas <- cebas_saude_data_raw %>% 
+      inner_join(idControl, by = "cd_identificador_osc") %>% 
+      select(id_osc, 
+             dt_inicio_novo = dt_inicio_certificado, 
+             dt_fim_novo = dt_fim_certificado)
+    
+    # Registros antigos de organizações que NÃO estão ativas pela nova carga.
+    # O certificado deixa de ser ativo, e as datas são atualizadas só se o
+    # arquivo trouxer data (a data de fim é a final da vigência legal, e não
+    # a data em que o CNPJ deixou de aparecer no arquivo). Os que estão
+    # ativos já entram em cebas_saude_data_tidy, com o mesmo id_certificado.
+    # '.env$' é necessário porque tb_certificado_old também tem a coluna
+    # dt_dados_certificado.
+    cebas_saude_atualiza <- cebas_saude_old %>% 
+      filter(!id_osc %in% cebas_saude_data_tidy$id_osc) %>% 
+      left_join(cebas_saude_datas_novas, by = "id_osc") %>% 
+      mutate(
+        dt_inicio_atual = coalesce(dt_inicio_novo, dt_inicio_certificado),
+        dt_fim_atual = coalesce(dt_fim_novo, dt_fim_certificado),
+        
+        inicio_mudou = dif_data(dt_inicio_atual, dt_inicio_certificado),
+        fim_mudou = dif_data(dt_fim_atual, dt_fim_certificado),
+        era_ativo = !(bo_certificado_ativo %in% FALSE),
+        mudou = era_ativo | inicio_mudou | fim_mudou
+      )
+    
+    # Checagem: coerência entre o banco antigo e a nova carga
+    message(glue(
+      "CEBAS-Saúde: {nrow(cebas_saude_old)} certificados no banco; ",
+      "{sum(cebas_saude_old$id_osc %in% cebas_saude_data_tidy$id_osc)} ",
+      "ativos pela nova carga; {sum(cebas_saude_atualiza$era_ativo)} ",
+      "encerrados (não constavam como inativos); ",
+      "{sum(cebas_saude_atualiza$inicio_mudou)} datas de início e ",
+      "{sum(cebas_saude_atualiza$fim_mudou)} datas de fim alteradas; ",
+      "{sum(!cebas_saude_atualiza$mudou)} sem mudança"
+    ))
+    
+    cebas_saude_atualiza <- cebas_saude_atualiza %>% 
+      filter(mudou) %>% 
+      mutate(
+        bo_certificado_ativo = FALSE,
+        
+        ft_inicio_certificado = if_else(inicio_mudou, FonteCEBASSaude, 
+                                        ft_inicio_certificado),
+        ft_fim_certificado = if_else(fim_mudou, FonteCEBASSaude, 
+                                     ft_fim_certificado),
+        dt_inicio_certificado = dt_inicio_atual,
+        dt_fim_certificado = dt_fim_atual,
+        
+        dt_status_certificado = as_date(definicoes$data_dados_referencia[[1]]),
+        dt_dados_certificado = .env$dt_dados_certificado
+      ) %>% 
+      select(all_of(names(cebas_saude_data_tidy)))
+    
+    # Acrescenta as atualizações ao cebas_saude_data_tidy (linhas com
+    # id_certificado preenchido são atualização; NA, inserção)
+    cebas_saude_data_tidy <- bind_rows(cebas_saude_data_tidy, 
+                                       cebas_saude_atualiza)
+    
+    rm(cebas_saude_old, cebas_saude_datas_novas, cebas_saude_atualiza, 
+       dif_data)
+    
+    
+    # Chave de identificação ('id_certificado')
+    
+    assert_that(
+      nrow(distinct(cebas_saude_data_tidy, id_osc, cd_certificado)) == 
+        nrow(cebas_saude_data_tidy),
+      msg = "CEBAS-Saúde: id_osc repetido antes de criar o id_certificado"
+    )
+    
+    # O dados_old inclui o tb_certificado (CNEAS e CNES já inseridos) para
+    # que os ids novos não colidam com os deles.
+    cebas_saude_data_tidy <- cebas_saude_data_tidy %>% 
+      cria_novos_ids(
+        campos_chave = c("id_osc", "cd_certificado"),
+        id_campo = "id_certificado",
+        dados_old = bind_rows(
+          distinct(tb_certificado_old, id_certificado, .keep_all = TRUE), 
+          tb_certificado)
+      ) %>% 
+      select(-chave) %>% 
+      select(id_certificado, everything())
+    
+    # Insere dados novos dos certificados
+    tb_certificado <- bind_rows(tb_certificado, cebas_saude_data_tidy)
+    
+    # Checagem: id_certificado completo e único em todo o tb_certificado
+    assert_that(
+      !anyNA(tb_certificado$id_certificado),
+      !anyDuplicated(tb_certificado$id_certificado),
+      msg = "id_certificado com NA ou duplicado após inserir o CEBAS-Saúde"
+    )
+    
+    message(glue(
+      "CEBAS-Saúde: {nrow(cebas_saude_data_tidy)} registros incluídos em ",
+      "tb_certificado ({sum(is.na(cebas_saude_data_tidy$id_certificado))} ",
+      "sem id)"
+    ))
+    
+    # Move o arquivo de dados CEBAS-Saúde para 'input_files'
+    file.rename(
+      from = cebas_saude_input_file,
+      to = paste0(diretorio_att, "input_files/", 
+                  str_remove(cebas_saude_input_file, "^input_files_next/"))
+    )
+    
+    # Limpa Memória
+    rm(cebas_saude_input_file, cebas_saude_data_raw, cebas_saude_data_tidy,
+       dt_dados_certificado, dt_hoje_cebas_saude, FonteCEBASSaude)
+    
+  }
+  
+  
+  #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  ## CEBAS - Assistência Social ####
+  #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  
+  
+  # O portal de dados abertos está bloqueado:
+  # TODO : usar os dados aqui quando os dados forem liberados.
+  # https://dados.gov.br/dados/conjuntos-dados/certificacao-de-entidades-beneficentes-de-assistencia-social---cebas
+  
+  
+  
+  #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  ## Finaliza a rotina ####
+  #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
   
   # Salva arquivo Backup ####
   path_file_backup <- glue("{diretorio_att}intermediate_files/Tb_OSC_Full.RDS")
