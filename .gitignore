@@ -15,3 +15,8 @@ cache_geocodebr/*
 tab_auxiliares/~$IndicadoresAreaAtuacaoOSC.xlsx
 .positai
 .posit/assistant
+
+# Arquivos gerados ou temporários
+AGENTS.html
+conversation-export.html
+*.bak
