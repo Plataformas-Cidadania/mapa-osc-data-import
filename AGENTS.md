@@ -14,8 +14,9 @@ Sociedade Civil' nos servidores do IPEA (governo federal do Brasil)
 - Comentários e respostas em português. Quando o usuário diz só 'Mapa',
   é o Mapa das OSC (MOSC).
 
-- Bancos: 'psql10-df/rais_2019' (leitura: RFB e RAIS) e
-  'psql12/portal_osc' (produção). Schema 'osc'; prefixos de campos: tx\_
+- Bancos: 'rais_2019' (leitura: RFB e RAIS) e 'portal_osc' (produção), em
+  servidores internos do IPEA (hosts e credenciais nos JSON de 'keys/').
+  Schema 'osc'; prefixos de campos: tx\_
   texto, cd\_ código, nr\_ número, dt\_ data, bo\_ lógico, ft\_ fonte do
   dado.
 
@@ -79,6 +80,25 @@ Sociedade Civil' nos servidores do IPEA (governo federal do Brasil)
   10 (0 = nenhum comentário, 10 = um por linha) em código novo.
 - Chame `rm()` também ao fim de cada `if` ou loop (quando o objeto não
   for mais usado) e ao fim de funções, mesmo depois do `return`.
+- Pausa entre requisições: em qualquer código novo que faça requisições
+  repetidas a uma API (loop, paginação, retentativas), insira entre uma
+  requisição e a seguinte uma pausa de duração aleatória entre 3 e 6
+  segundos, com `Sys.sleep(sample(3:6, 1))`. O objetivo é
+  imitar o comportamento humano e evitar bloqueio por excesso de
+  requisições. Não use pausa fixa. Deixe os limites como argumentos da
+  função (padrão 3 e 6), e não escreva requisições repetidas sem a pausa.
+- Retomada de processos demorados: todo script ou loop demorado deve
+  poder ser interrompido a qualquer momento (debug, desligamento do
+  computador) e, ao ser executado de novo, continuar de onde parou, sem
+  refazer o que já foi feito. Projete assim desde o início, e não como
+  ajuste posterior: divida o trabalho em unidades independentes (ex.:
+  uma UF, um município, uma página), salve o resultado de cada unidade
+  concluída em disco (ex.: RDS em `input_files/` da atualização) assim
+  que ela terminar, e, ao iniciar, pule as unidades já salvas. Grave o
+  arquivo só depois de a unidade estar completa (sem arquivo parcial) e
+  nunca trate como concluída uma unidade que falhou. A releitura do que
+  já foi salvo deve dar o mesmo resultado de uma execução sem
+  interrupção.
 
 # Explicit Boundaries
 

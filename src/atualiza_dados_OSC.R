@@ -81,6 +81,9 @@ source("src/specificFunctions/03_inicia_controle_atualizacao.R")
 # Se não existir um diretório para guardar os arquivos da atualização, criar um...
 source("src/specificFunctions/04_cria_diretorio_atualizacao.R")
 
+# Insere Dados de cadastros e certificados
+source("src/specificFunctions/04a_cadastros_certificados.R")
+
 # Baixa os dados brutos da Receita Federal
 source("src/specificFunctions/05_baixa_dados_rfb.R")
 
@@ -92,9 +95,6 @@ source("src/specificFunctions/07_determinacao_areas_atuacao.R")
 
 # Gera o arquivo de INPUT de Geolocalização:
 source("src/specificFunctions/08_gera_geolocalizacao.R")
-
-# Insere Dados de cadastros e certificados
-source("src/specificFunctions/08a_cadastros_certificados.R")
 
 # Desmembramento da base RFB
 source("src/specificFunctions/09_desmembramento_base_rfb.R")

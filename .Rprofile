@@ -28,6 +28,16 @@ options(dplyr.summarise.inform = FALSE)
 options(na.rm = TRUE)
 
 
+# Resolve o alias de unidade (U: -> D:\Users\...) no diretório de trabalho
+if (interactive() && .Platform$OS.type == "windows") {
+  dir_real <- normalizePath(getwd(), winslash = "/", mustWork = FALSE)
+  if (dir.exists(dir_real) && !identical(dir_real, getwd())) {
+    setwd(dir_real)
+  }
+  rm(dir_real)
+}
+
+
 cat("Projeto: Importar e formatar dados IPEA")
 
 

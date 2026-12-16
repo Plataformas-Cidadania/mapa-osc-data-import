@@ -7,3 +7,4 @@ cebas_saude,^data de in.cio da vig,dt_inicio_vigencia
 cebas_saude,^data final da vig,dt_fim_certificado
 cebas_saude,^cebas$,tx_cebas
 cebas_saude,^data atualiza,dt_atualizacao
+cebas_saude,^assunto,tx_assunto
