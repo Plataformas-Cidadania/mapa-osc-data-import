@@ -10,19 +10,32 @@ library(stringr)
 library(DBI)
 library(RODBC)
 library(RPostgres)
+library(tictoc)
+library(lubridate)
+library(assertthat)
+
 
 # Debug:
 # Conexao = conexao_mosc
-
-# DadosNovos = tb_quadro_societario
-# Chave = "id_quadro_societario"
-# Table_NameAntigo = "tb_quadro_societario"
-# 
+# DadosNovos = tb_dados_gerais
+# Chave = "id_osc"
+# Table_NameAntigo = "tb_dados_gerais"
 # verbose = TRUE
 # samples = TRUE
 # deleterows = FALSE
 # GeoVar = NULL
+# LimiteTabelaTemp = 50000
+# TamanhoLote = 5000
+# MaxGruposValor = 50
+# TamanhoLoteUnnest = 1000000
+# MinColsBloco = 2
 # ls()
+
+# DadosNovos = tb_localizacao
+# Chave = "id_osc"
+# Table_NameAntigo = "tb_localizacao"
+# GeoVar = c("geo_localizacao")
+
 
 
 AtualizaDados <- function(Conexao, 
@@ -32,10 +45,126 @@ AtualizaDados <- function(Conexao,
                           verbose = FALSE, 
                           samples = TRUE, 
                           deleterows = FALSE, 
-                          GeoVar = NULL
+                          GeoVar = NULL, 
+                          LimiteTabelaTemp = 50000,
+                          TamanhoLote = 5000,
+                          MaxGruposValor = 50,
+                          TamanhoLoteUnnest = 1000000,
+                          MinColsBloco = 2
                           ) {
   
-  message("Marcação do tempo: ", now())
+  
+  message("Início da atualização: ", format(now(), "%Y-%m-%d %H:%M:%S"))
+  
+  tic.clearlog()
+  
+  # Função auxiliar que formata o tempo decorrido em português
+  assert_that(file.exists("src/generalFunctions/formata_tempo.R"))
+  source("src/generalFunctions/formata_tempo.R")
+  
+  # Cria tabela temporária (só existe na sessão do banco, não grava nada
+  # fisicamente), com os mesmos tipos da tabela de destino. Colunas
+  # geográficas entram como texto (WKT).
+  
+  CriaTabelaTemp <- function(Conexao, Tabela, Dados, Nome, ColsGeo = NULL) {
+    # Debug:
+    # Tabela <- Table_NameAntigo
+    # Dados <- DadosNovos[PrecisaAtt, c(Chave, Att_Cols)]
+    # Nome <- NomeTemp
+    # ColsGeo = NULL
+    
+    # Lista de colunas: geo vira texto, as demais mantêm o tipo do banco
+    exprs <- names(Dados) |> 
+      map_chr(\(col) {
+        id <- as.character(dbQuoteIdentifier(Conexao, col))
+        if(col %in% ColsGeo) paste0("NULL::text AS ", id) else id
+      })
+    
+    dbExecute(Conexao, paste0("DROP TABLE IF EXISTS pg_temp.", Nome, ";"))
+    
+    dbExecute(
+      Conexao, 
+      paste0(
+        "CREATE TEMPORARY TABLE ", Nome, " AS SELECT ",
+        paste(exprs, collapse = ", "), " FROM ",
+        dbQuoteIdentifier(Conexao, Tabela), " WITH NO DATA;"
+        )
+    )
+    
+    # Envia os dados (COPY) para a tabela temporária
+    dbAppendTable(Conexao, Nome, as.data.frame(Dados))
+    
+    rm(exprs)
+    return(invisible(Nome))
+  }
+  
+  # Converte as chaves em um único literal de array do Postgres, por
+  # exemplo '{1,2,3}'::integer[]. O servidor lê o literal de uma só vez, bem
+  # mais rápido do que ARRAY[1, 2, 3], que gera uma expressão por chave.
+  LiteralArray <- function(Conexao, Chaves, TipoChave) {
+    
+    Elementos <- if(is.numeric(Chaves) && !is.integer(Chaves)) {
+      format(Chaves, scientific = FALSE, trim = TRUE)
+    } else if(is.numeric(Chaves) || inherits(Chaves, "integer64")) {
+      as.character(Chaves)
+    } else {
+      # Texto: aspas duplas, com barra e aspas escapadas
+      Escapado <- str_replace_all(as.character(Chaves), "([\\\\\"])", "\\\\\\1")
+      paste0("\"", Escapado, "\"")
+    }
+    
+    Literal <- paste0(
+      dbQuoteLiteral(Conexao, 
+                     paste0("{", paste(Elementos, collapse = ","), "}")), 
+      "::", TipoChave, "[]")
+    
+    rm(Elementos)
+    return(Literal)
+  }
+  
+  # Monta a fonte de valores novos (colunas 'chave' e 'val') para o UPDATE.
+  # Se muitas linhas compartilham o mesmo valor, cada valor é escrito uma só
+  # vez, seguido da lista de chaves ("para estas linhas, o valor x"). Caso
+  # contrário, usa a lista VALUES (uma linha por chave). Com Agrupar = TRUE
+  # usa sempre a forma agrupada.
+  FonteValores <- function(Conexao, Chaves, Valores, TipoChave, 
+                           Agrupar = FALSE) {
+    # Chaves <- Chaves[Lotes[[j]]]
+    # Valores <- Valores[Lotes[[j]]]
+    # TipoChave <- "integer"
+    # Agrupar <- TRUE
+    
+    Valores <- as.character(Valores)
+    
+    # Agrupa as posições das linhas pelo valor novo
+    Grupos <- split(seq_along(Chaves), Valores)
+    
+    if(Agrupar || length(Grupos) <= length(Chaves) / 2) {
+      
+      Partes <- map_chr(
+        seq_along(Grupos), 
+        \(i) {
+          paste0("SELECT unnest(", 
+                 LiteralArray(Conexao, Chaves[Grupos[[i]]], TipoChave), 
+                 ") AS chave, ", 
+                 dbQuoteLiteral(Conexao, names(Grupos)[i]), "::text AS val")
+        })
+      
+      Fonte <- paste0("(", paste(Partes, collapse = "\nUNION ALL\n"), ") AS v")
+      
+    } else {
+      
+      Fonte <- paste0(
+        "(VALUES\n", 
+        paste0("(", dbQuoteLiteral(Conexao, Chaves), ", ",
+               dbQuoteLiteral(Conexao, Valores), ")", collapse = ",\n"), 
+        "\n) AS v(chave, val)")
+    }
+    
+    rm(Grupos)
+    return(Fonte)
+  }
+  
   
   # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
   # Preparação da função ####
@@ -102,6 +231,30 @@ AtualizaDados <- function(Conexao,
   
   assert_that(length(Att_Cols) > 0, 
               msg = "não há campos a serem atualizados")
+  
+  # Garante que a chave é única (e não nula) no banco. Com chave repetida, o
+  # UPDATE atingiria todas as cópias e o INSERT poderia duplicar linhas.
+  message("Verificando unicidade da chave '", Chave, "' no banco...")
+  ChaveSQL <- dbQuoteIdentifier(Conexao, Chave)
+  TabelaSQL <- dbQuoteIdentifier(Conexao, Table_NameAntigo)
+  
+  ChavesProblema <- dbGetQuery(
+    Conexao, 
+    paste0(
+      "SELECT ", ChaveSQL, " AS chave, count(*) AS n FROM ", TabelaSQL,
+    " GROUP BY ", ChaveSQL, " HAVING count(*) > 1 OR ", ChaveSQL, 
+    " IS NULL ORDER BY n DESC LIMIT 20;")
+    )
+  
+  assert_that(
+    nrow(ChavesProblema) == 0,
+    msg = paste0(
+      "A chave '", Chave, "' não é única (ou tem valor nulo) em '", 
+      Table_NameAntigo, "'. Exemplos (chave: nº de linhas): ",
+      paste0(ChavesProblema$chave, ": ", ChavesProblema$n, collapse = "; "),
+      ". Remova as duplicatas antes de atualizar."))
+  
+  rm(ChavesProblema)
   
   ## Verifica se as colunas novas e antigas são do mesmo tipo:
   
@@ -243,6 +396,17 @@ AtualizaDados <- function(Conexao,
                                     # " LIMIT 500", 
                                     ";"))
   
+  # Garante uma única linha por chave antes de inserir (o banco pode não
+  # ter restrição de unicidade e duplicatas seriam inseridas)
+  DuplicadosNovos <- sum(duplicated(DadosNovos[[Chave]]))
+  
+  if(DuplicadosNovos > 0) {
+    message(DuplicadosNovos, " linhas com '", Chave, "' repetido em ",
+            "DadosNovos foram descartadas antes da inserção")
+    DadosNovos <- DadosNovos[!duplicated(DadosNovos[[Chave]]), ]
+  }
+  rm(DuplicadosNovos)
+  
   # Extrai as linhas que não estão no banco antigo
   DadosNovos[["AddRows"]] <- !(DadosNovos[[Chave]] %in% DadosAntigos[[Chave]])
   
@@ -294,30 +458,6 @@ AtualizaDados <- function(Conexao,
     # names(DadosAntigos) %in% names(AddData)
     # names(AddData)[names(AddData) %in% names(DadosAntigos)]
     
-    # Tratamento especial das variáveis geográficas
-    if(!is.null(GeoVar)) {
-      
-      ## Tabela temporária para formatar dados geográficos
-      if(dbExistsTable(Conexao, "geo_temp")) dbRemoveTable(Conexao, "geo_temp")
-      
-      # Problema de variáveis com MAIÚSCULA
-      AddData[["geo_dado"]] <- AddData[[GeoVar]]
-      
-      # Insere tabela temporia para executar a codificação do PostGIS
-      dbWriteTable(Conexao, "geo_temp", 
-                   select(AddData, 
-                          all_of(Chave), geo_dado))
-      
-      # Usa função do PostGis para formatar a variável geográfica:
-      x <- dbGetQuery(Conexao, "SELECT public.ST_GeomFromText(geo_dado, 4674) FROM geo_temp;")
-      AddData[[GeoVar]] <- x$st_geomfromtext
-      AddData[["geo_dado"]] <- NULL # Remove a coluna de georeferenciamento em texto
-      rm(x)
-      
-      # Remove tabela temporária
-      if(dbExistsTable(Conexao, "geo_temp")) dbRemoveTable(Conexao, "geo_temp")
-    }  
-    
     # Retira os Triggers para poder atualizar mais rápido
     
     # Desativar ESTRITAMENTE o que estava ativo
@@ -327,14 +467,39 @@ AtualizaDados <- function(Conexao,
     }
     rm(trig)
     
-    ## Insere linhas:
-    AddedRows <- dbAppendTable(Conexao, Table_NameAntigo, AddData)
-    
-    # Reativa exatamente os mesmos triggers que desligamos.
-    for (trig in triggers_ativos) {
-      dbExecute(Conexao, 
-                glue("ALTER TABLE {Table_NameAntigo} ENABLE TRIGGER {trig};"))
-    }
+    ## Insere linhas (os triggers são reativados mesmo se houver erro):
+    tryCatch({
+      
+      if(!is.null(GeoVar)) {
+        # Variável geográfica: o WKT vai para uma tabela temporária (só na
+        # sessão) e a conversão para geometria (SRID 4674) é feita pelo
+        # PostGIS dentro do próprio INSERT, sem tabela física auxiliar.
+        NomeTempIns <- paste0("tmp_ins_", Table_NameAntigo)
+        CriaTabelaTemp(Conexao, Table_NameAntigo, AddData, NomeTempIns, 
+                       GeoVar)
+        ColsIns <- as.character(dbQuoteIdentifier(Conexao, names(AddData)))
+        ExprIns <- ifelse(
+          names(AddData) %in% GeoVar, 
+          paste0("public.ST_GeomFromText(", ColsIns, ", 4674)"), 
+          ColsIns)
+        AddedRows <- dbExecute(Conexao, paste0(
+          "INSERT INTO ", TabelaSQL, " (", paste(ColsIns, collapse = ", "), 
+          ") SELECT ", paste(ExprIns, collapse = ", "), 
+          " FROM ", NomeTempIns, ";"))
+        dbExecute(Conexao, paste0("DROP TABLE IF EXISTS pg_temp.", 
+                                  NomeTempIns, ";"))
+        rm(NomeTempIns, ColsIns, ExprIns)
+      } else {
+        AddedRows <- dbAppendTable(Conexao, Table_NameAntigo, AddData)
+      }
+      
+    }, finally = {
+      # Reativa exatamente os mesmos triggers que desligamos.
+      for (trig in triggers_ativos) {
+        dbExecute(Conexao, 
+                  glue("ALTER TABLE {Table_NameAntigo} ENABLE TRIGGER {trig};"))
+      }
+    })
     rm(trig)
     
 
@@ -346,7 +511,6 @@ AtualizaDados <- function(Conexao,
     message("Nenhuma linha nova inserida no banco")
     
   }
-  
   
   
   # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -361,18 +525,140 @@ AtualizaDados <- function(Conexao,
   # Lê apenas a chave e as colunas comparáveis (geometrias são
   # comparadas no próprio banco, pois estão em outro formato).
   ColsLeitura <- setdiff(c(Chave, Att_Cols), GeoVar)
-  TabelaSQL <- dbQuoteIdentifier(Conexao, Table_NameAntigo)
-  ChaveSQL <- dbQuoteIdentifier(Conexao, Chave)
   
   DadosAntigos <- dbGetQuery(
     Conexao, 
     paste0("SELECT ", 
            paste(dbQuoteIdentifier(Conexao, ColsLeitura), collapse = ", "),
-           " FROM ", TabelaSQL, ";"))
+           " FROM ", TabelaSQL, ";")
+    )
   
   # Garante uma única linha por chave nos dados novos
   DadosNovos <- as_tibble(DadosNovos)
   DadosNovos <- DadosNovos[!duplicated(DadosNovos[[Chave]]), ]
+  
+  # Linhas a atualizar em cada coluna (posições em DadosNovos). Regras: dado
+  # novo não pode ser NA e deve diferir do antigo. Colunas geográficas só
+  # podem ser comparadas no banco: entram todas as linhas não NA.
+  Existe <- DadosNovos[[Chave]] %in% DadosAntigos[[Chave]]
+  Pos <- match(DadosNovos[[Chave]], DadosAntigos[[Chave]])
+  
+  LinhasPorCol <- Att_Cols |> 
+    purrr::set_names() |> 
+    map(\(col) {
+      NovoCol <- DadosNovos[[col]]
+      if(col %in% GeoVar) {
+        Dif <- !is.na(NovoCol) & Existe
+      } else {
+        AntigoCol <- DadosAntigos[[col]][Pos]
+        Dif <- !is.na(NovoCol) & Existe & (is.na(AntigoCol) | 
+                                             NovoCol != AntigoCol)
+      }
+      which(Dif)
+    })
+  
+  # Relatório prévio: variável e número de linhas a atualizar (duas colunas)
+  Relatorio <- tibble(variavel = names(LinhasPorCol), 
+                      linhas = lengths(LinhasPorCol), 
+                      ) |> 
+    mutate(
+      valores_unicos = NA_integer_,
+      desc_valor_unico = NA_character_,
+    ) |> 
+    filter(linhas > 0)
+  
+  for (j in seq_len(nrow(Relatorio))) {
+    # j <- 2
+    Relatorio$valores_unicos[j] <- DadosNovos[[ Relatorio$variavel[[j]] ]] |> 
+      unique() |> 
+      length()
+    
+    if(Relatorio$valores_unicos[j] == 1) {
+      Relatorio$desc_valor_unico[j] <- DadosNovos[[ Relatorio$variavel[[j]] ]] |> 
+        unique() |> 
+        as.character()
+    }
+  }
+  rm(j)
+  
+  # Decide a estratégia de cada coluna, antes de atualizar:
+  # - "bloco": várias colunas com valor único e exatamente as mesmas linhas
+  #   a atualizar; todas vão em uma única query (um UPDATE com vários SET).
+  # - "tabela_temporaria": muitas linhas e muitos valores distintos.
+  # - "lotes_agrupados": poucos valores distintos (cada valor + lista de
+  #   chaves).
+  # - "lotes_valores": poucas linhas, com pouca ou nenhuma repetição.
+  Relatorio <- Relatorio |> 
+    mutate(estrategia = NA_character_, bloco = NA_integer_)
+  
+  if(nrow(Relatorio) > 0) {
+    
+    # Candidatas ao bloco: valor único (não geográficas). Só entram juntas
+    # as colunas cujas linhas a atualizar coincidem em DadosNovos.
+    ColsCand <- Relatorio$variavel[Relatorio$valores_unicos == 1 & 
+                                     !Relatorio$variavel %in% GeoVar]
+    AssinLinhas <- map_chr(LinhasPorCol[ColsCand], rlang::hash)
+    GruposBloco <- split(ColsCand, AssinLinhas)
+    GruposBloco <- GruposBloco[lengths(GruposBloco) >= MinColsBloco]
+    names(GruposBloco) <- NULL
+    
+    if(length(ColsCand) > 0 && length(GruposBloco) == 0) {
+      message("Colunas de valor único sem linhas coincidentes (ou em ",
+              "número menor que ", MinColsBloco, "): sem atualização em ",
+              "bloco.")
+    }
+    
+    for (g in seq_along(GruposBloco)) {
+      Relatorio$bloco[Relatorio$variavel %in% GruposBloco[[g]]] <- g
+    }
+    
+    # Estratégia das demais colunas
+    for (j in seq_len(nrow(Relatorio))) {
+      # j <- 1
+      colj <- Relatorio$variavel[j]
+      
+      if(!is.na(Relatorio$bloco[j])) {
+      
+          Relatorio$estrategia[j] <- "bloco"
+        
+      } else if(!colj %in% GeoVar && n_distinct(
+        
+        DadosNovos[[colj]][LinhasPorCol[[colj]]]) <= MaxGruposValor) {
+        
+        Relatorio$estrategia[j] <- "lotes_agrupados"
+        
+      } else if(Relatorio$linhas[j] > LimiteTabelaTemp) {
+        
+        Relatorio$estrategia[j] <- "tabela_temporaria"
+        
+      } else {
+        
+        Relatorio$estrategia[j] <- "lotes_valores"
+      }
+    }
+    rm(j, g, colj, ColsCand, AssinLinhas)
+    
+    message("Linhas a atualizar por variável e estratégia escolhida:")
+    
+    Relatorio |> 
+      select(-desc_valor_unico, -bloco) |> 
+      arrange(estrategia) |> 
+      as.data.frame() |> 
+      print(row.names = FALSE)
+    
+    walk(c("bloco", "tabela_temporaria", "lotes_agrupados", "lotes_valores"), 
+         \(est) {
+           cols <- Relatorio$variavel[Relatorio$estrategia == est]
+           if(length(cols) > 0) {
+             message("Estratégia '", est, "': ", "\n", 
+                     paste(cols, collapse = ",\n"), "\n")
+           }
+         })
+    
+  } else {
+    message("Nenhuma linha a atualizar nas linhas já existentes.")
+    GruposBloco <- list()
+  }
   
   # Retorna o tipo SQL de uma coluna da tabela
   TipoColuna <- function(coluna) {
@@ -383,9 +669,8 @@ AtualizaDados <- function(Conexao,
              dbQuoteLiteral(Conexao, Table_NameAntigo), "::regclass ",
              "AND attname = ", dbQuoteLiteral(Conexao, coluna), ";"))$tipo
   }
-  TipoChave <- TipoColuna(Chave)
   
-  TamanhoLote <- 5000
+  TipoChave <- TipoColuna(Chave)
   
   # Desativa os triggers ativos durante toda a atualização
   for(trig in triggers_ativos) {
@@ -395,75 +680,222 @@ AtualizaDados <- function(Conexao,
   
   tryCatch({
     
-    # Atualiza coluna a coluna com UPDATE ... FROM (VALUES ...), sem
-    # criar tabelas ou colunas auxiliares.
-    for (col in Att_Cols) {
+    # Atualização em bloco: cada grupo tem colunas de valor único e as
+    # mesmas linhas a atualizar. Uma única query faz todos os SET de uma vez.
+    for (cols in GruposBloco) {
+      # cols <- GruposBloco[[1]]
       
-      message("Atualizando coluna ", col)
+      message("Atualizando em bloco (uma query): ", 
+              paste(cols, collapse = ", "))
       
-      EhGeo <- col %in% GeoVar
-      ColSQL <- dbQuoteIdentifier(Conexao, col)
+      message("Início da atualização do bloco: ", 
+              format(lubridate::now(), "%Y-%m-%d %H:%M:%S"))
       
-      Chaves <- DadosNovos[[Chave]]
-      Valores <- DadosNovos[[col]]
+      tic("Tempo decorrido: ")
       
-      # Regras: dado novo não pode ser NA e deve diferir do antigo
-      Atualiza <- !is.na(Valores) & Chaves %in% DadosAntigos[[Chave]]
       
-      if(!EhGeo) {
-        Antigo <- DadosAntigos[[col]][match(Chaves, DadosAntigos[[Chave]])]
-        Atualiza <- Atualiza & (is.na(Antigo) | Valores != Antigo)
+      ChavesBloco <- DadosNovos[[Chave]][LinhasPorCol[[ cols[1] ]] ]
+      
+      # Valor único de cada coluna, convertido para o tipo da coluna
+      ExprSet <- map_chr(cols, \(cl) {
+        valor <- Relatorio$desc_valor_unico[Relatorio$variavel == cl]
+        paste0(dbQuoteIdentifier(Conexao, cl), " = ", 
+               dbQuoteLiteral(Conexao, valor), "::", TipoColuna(cl))
+      })
+      
+      ExprDif <- map_chr(cols, \(cl) {
+        valor <- Relatorio$desc_valor_unico[Relatorio$variavel == cl]
+        paste0("t.", dbQuoteIdentifier(Conexao, cl), " IS DISTINCT FROM ", 
+               dbQuoteLiteral(Conexao, valor), "::", TipoColuna(cl))
+      })
+      
+      LotesBloco <- split(seq_along(ChavesBloco), 
+                          ceiling(seq_along(ChavesBloco) / TamanhoLoteUnnest))
+      LinhasBloco <- 0
+      
+      for (k in seq_along(LotesBloco) ) {
+        # k <- 1
+        if(length(LotesBloco) > 1) {
+          message("Atualizando lote ", k, " de ", length(LotesBloco))
+        }
+        LinhasBloco <- LinhasBloco + dbExecute(
+          Conexao, 
+          paste0(
+            "UPDATE ", TabelaSQL, " AS t\n",
+            "SET ", paste(ExprSet, collapse = ", "), "\n",
+            "FROM (SELECT unnest(", 
+            LiteralArray(Conexao, ChavesBloco[LotesBloco[[k]]], TipoChave),
+            ") AS chave) AS v\n",
+            "WHERE t.", ChaveSQL, " = v.chave::", TipoChave, "\n",
+            "AND (", paste(ExprDif, collapse = " OR "), ");")
+        )
       }
-      Atualiza <- which(Atualiza)
+      
+      message(LinhasBloco, " linhas atualizadas em bloco (", 
+              length(cols), " colunas)")
+      
+      tempo_bloco <- toc(quiet = TRUE)
+      message("Tempo decorrido: ", 
+              formata_tempo(tempo_bloco$toc - tempo_bloco$tic))
+      
+      rm(ChavesBloco, ExprSet, ExprDif, LotesBloco, LinhasBloco, k, 
+         tempo_bloco)
+    }
+    
+    # Para cada coluna restante, usa a estratégia definida no Relatorio.
+    for (col in Att_Cols) {
+      # col <- Att_Cols[11]
+      
+      Atualiza <- LinhasPorCol[[col]]
       
       if(length(Atualiza) == 0) {
         message("Não há linhas na coluna '", col, 
                 "' para serem atualizadas.")
+        rm(Atualiza)
         next
       }
       
-      if(EhGeo) {
-        ExprNovo <- "public.ST_GeomFromText(v.val, 4674)"
-      } else {
-        ExprNovo <- paste0("v.val::", TipoColuna(col))
-        
-        if(samples) {
-          message("Amostra de linhas atualizadas da coluna ", col, ": ")
-          Amostra <- Atualiza[sample(length(Atualiza), 
-                                     min(20, length(Atualiza)))]
-          print(tibble(!!Chave := Chaves[Amostra], 
-                       Dado = Valores[Amostra], 
-                       Dado_Old = Antigo[Amostra]))
-          rm(Amostra)
-        }
+      Estrategia <- Relatorio$estrategia[Relatorio$variavel == col]
+      
+      # Colunas já atualizadas em bloco
+      if(Estrategia == "bloco") {
+        rm(Estrategia, Atualiza)
+        next
       }
       
-      Lotes <- split(Atualiza, ceiling(seq_along(Atualiza) / TamanhoLote))
-      LinhasAtualizadas <- 0
+      message("Atualizando coluna ", col, " (", length(Atualiza), " linhas)")
       
-      for (Lote in Lotes) {
+      message("Início da atualização do bloco: ", 
+              format(lubridate::now(), "%Y-%m-%d %H:%M:%S"))
+      
+      tic("Tempo decorrido: ")
+      
+      EhGeo <- col %in% GeoVar
+      ColSQL <- dbQuoteIdentifier(Conexao, col)
+      Chaves <- DadosNovos[[Chave]][Atualiza]
+      Valores <- DadosNovos[[col]][Atualiza]
+      
+      # Amostra das linhas a atualizar (só colunas não geográficas)
+      if(!EhGeo && samples) {
+        message("Amostra de linhas atualizadas da coluna ", col, ": ")
+        Amostra <- sample(length(Atualiza), min(20, length(Atualiza)))
+        print(tibble(!!Chave := Chaves[Amostra], 
+                     Dado = Valores[Amostra], 
+                     Dado_Old = DadosAntigos[[col]][Pos[Atualiza]][Amostra]))
+        rm(Amostra)
+      }
+      
+      # Poucos valores distintos : cada valor é enviado uma só vez, seguido da
+      # lista de chaves ("para estas linhas, o valor x"), sem tabela temporária.
+      Agrupado <- Estrategia == "lotes_agrupados"
+      
+      if(Estrategia == "tabela_temporaria") {
         
-        LinhasValores <- paste0(
-          "(", dbQuoteLiteral(Conexao, Chaves[Lote]), ", ",
-          dbQuoteLiteral(Conexao, as.character(Valores[Lote])), ")",
-          collapse = ",\n")
+        # Caminho 1: muitas linhas nesta coluna. Tabela temporária (só
+        # existe na sessão, sem gravação física) com a chave e esta coluna,
+        # índice na chave e UPDATE único.
+        message("  Muitas linhas: tabela temporária e UPDATE único")
         
-        QueryUpdate <- paste0(
-          "UPDATE ", TabelaSQL, " AS t\n",
-          "SET ", ColSQL, " = ", ExprNovo, "\n",
-          "FROM (VALUES\n", LinhasValores, "\n) AS v(chave, val)\n",
-          "WHERE t.", ChaveSQL, " = v.chave::", TipoChave, "\n",
-          "AND t.", ColSQL, " IS DISTINCT FROM ", ExprNovo, ";")
+        NomeTemp <- paste0("tmp_att_", Table_NameAntigo)
         
-        LinhasAtualizadas <- LinhasAtualizadas + 
-          dbExecute(Conexao, QueryUpdate)
+        CriaTabelaTemp(Conexao, Table_NameAntigo, 
+                       DadosNovos[Atualiza, c(Chave, col)], 
+                       NomeTemp, GeoVar)
+        
+        # Índice na chave da tabela temporária (também só na sessão)
+        dbExecute(Conexao, 
+                  paste0("CREATE INDEX ON ", NomeTemp, " (", ChaveSQL, ");"))
+        
+        dbExecute(Conexao, paste0("ANALYZE ", NomeTemp, ";"))
+        
+        # Valor novo (geometria é convertida pelo PostGIS)
+        ExprTemp <- if(EhGeo) {
+          paste0("public.ST_GeomFromText(s.", ColSQL, ", 4674)")
+        } else {
+          paste0("s.", ColSQL)
+        }
+        
+        LinhasAtualizadas <- dbExecute(
+          Conexao, 
+          paste0(
+            "UPDATE ", TabelaSQL, " AS t\n",
+            "SET ", ColSQL, " = ", ExprTemp, "\n",
+            "FROM ", NomeTemp, " AS s\n",
+            "WHERE t.", ChaveSQL, " = s.", ChaveSQL, "\n",
+            "AND t.", ColSQL, " IS DISTINCT FROM ", ExprTemp, ";")
+        )
+        
+        dbExecute(Conexao, paste0("DROP TABLE IF EXISTS pg_temp.", 
+                                  NomeTemp, ";"))
+        rm(NomeTemp, ExprTemp)
+        
+      } 
+      
+      if(Estrategia != "tabela_temporaria") {
+        
+        # Caminho 2: poucas linhas nesta coluna. Lotes de TamanhoLote com
+        # UPDATE ... FROM (fonte de valores), sem tabelas auxiliares. Se o
+        # lote tem valores repetidos, FonteValores escreve cada valor uma
+        # só vez, seguido das chaves.
+
+        
+        # Expressão do valor novo e condição "valor diferente do atual".
+        # Para geometria, o operador "=" do PostGIS fica em 'public' (fora
+        # do search_path) e o IS DISTINCT FROM direto dá erro de
+        # ambiguidade. Por isso compara-se o binário exato (EWKB).
+        if(EhGeo) {
+          ExprNovo <- "public.ST_GeomFromText(v.val, 4674)"
+          CondDiferente <- paste0(
+            "public.ST_AsEWKB(t.", ColSQL, ") IS DISTINCT FROM\n",
+            "    public.ST_AsEWKB(", ExprNovo, ")"
+          )
+        } else {
+          ExprNovo <- paste0("v.val::", TipoColuna(col))
+          CondDiferente <- paste0("t.", ColSQL, " IS DISTINCT FROM ", ExprNovo)
+        }
+        
+        # Com valores agrupados o lote pode ser bem maior: o UPDATE faz uma
+        # única junção por lote e o custo por chave é só o literal do array.
+        TamLote <- if(Agrupado) TamanhoLoteUnnest else TamanhoLote
+        
+        Lotes <- split(seq_along(Chaves), 
+                       ceiling(seq_along(Chaves) / TamLote))
+        
+        LinhasAtualizadas <- 0
+        
+        for (j in seq_along(Lotes)) {
+          # j <- 1
+          
+          if(length(Lotes) > 1) {
+            message("Atualizando lote ", j, " de ", length(Lotes))
+          }
+          
+          QueryUpdate <- paste0(
+            "UPDATE ", TabelaSQL, " AS t\n",
+            "SET ", ColSQL, " = ", ExprNovo, "\n",
+            "FROM ", 
+            FonteValores(Conexao, Chaves[Lotes[[j]]], Valores[Lotes[[j]]], 
+                         TipoChave, Agrupado), 
+            "\n",
+            "WHERE t.", ChaveSQL, " = v.chave::", TipoChave, "\n",
+            "AND ", CondDiferente, ";"
+          )
+          
+          LinhasAtualizadas <- LinhasAtualizadas + 
+            dbExecute(Conexao, QueryUpdate)
+        }
+        
+        rm(ExprNovo, CondDiferente, Lotes, TamLote)
       }
       
       message(LinhasAtualizadas, " linhas atualizadas na coluna ", col)
       
-      rm(EhGeo, ColSQL, Chaves, Valores, Atualiza, Lotes, LinhasAtualizadas,
-         ExprNovo)
-      if(exists("Antigo", inherits = FALSE)) rm(Antigo)
+      tempo_coluna <- toc(quiet = TRUE)
+      message("Tempo decorrido: ", 
+              formata_tempo(tempo_coluna$toc - tempo_coluna$tic))
+      
+      rm(EhGeo, ColSQL, Chaves, Valores, Atualiza, LinhasAtualizadas, Agrupado, 
+         Estrategia, tempo_coluna)
     }
     
   }, finally = {
@@ -475,7 +907,8 @@ AtualizaDados <- function(Conexao,
   })
   rm(trig, TabelaSQL, ChaveSQL, TipoChave, TamanhoLote, ColsLeitura, 
      TipoColuna)
-  suppressWarnings(rm(col, Lote, LinhasValores, QueryUpdate))
+  suppressWarnings(rm(col, cols, Lote, QueryUpdate))
+  rm(Existe, Pos, LinhasPorCol, Relatorio, GruposBloco)
   
   
   # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -485,7 +918,7 @@ AtualizaDados <- function(Conexao,
   # ls()
   
   message("Atualização Concluída!")
-  message("Marcação do tempo: ", now())
+  message("Fim da atualização: ", format(now(), "%Y-%m-%d %H:%M:%S"))
   gc()
   return(TRUE)
 }

@@ -344,7 +344,7 @@ if( !(61 %in% processos_att_atual) ) {
              "bo_nao_possui_email")
   ) {
     # j <- "tx_telefone"
-    message(j)
+    # message(j)
     if( str_sub(j, 1, 2) == "ft" ) {
       tb_contato[[j]][idx_restritas_contato] <- "sigilo"
     } else if ( str_sub(j, 1, 2) == "tx" ) {
@@ -591,6 +591,9 @@ if( !(61 %in% processos_att_atual) ) {
       tb_localizacao[[j]][idx_restritas_contato] <- "xxxxx"
     } else if( str_sub(j, 1, 2) == "nr" ) {
       tb_localizacao[[j]][idx_restritas_contato] <- 0
+    } else if( j == "cd_municipio" ) {
+      # Município não aceita nulo no banco: usa 0 (código do exterior)
+      tb_localizacao[[j]][idx_restritas_contato] <- 0
     }  else {
       tb_localizacao[[j]][idx_restritas_contato] <- NA
     }
@@ -647,74 +650,6 @@ if( !(61 %in% processos_att_atual) ) {
            ft_area_atuacaoPadronizado) 
   
   
-  fontes_alterativas_atuacao <- list.files("input_files_next", 
-                                           "^tb_area_atuacao|^tb_certificado")
-  
-  for (g in seq_along(fontes_alterativas_atuacao)) {
-    # g <- 1
-    
-    message("Inserindo ", fontes_alterativas_atuacao[g])
-
-    encodguess <- glue("input_files_next/{fontes_alterativas_atuacao[g]}") %>% 
-      guess_encoding() %>% 
-      magrittr::extract2(1) %>% 
-      magrittr::extract2(1) %>%
-      magrittr::equals(c("ISO-8859-2", "ISO-8859-1", "Latin-1")) %>% 
-      any() %>% 
-      ifelse("Latin-1", 'UTF-8')
-
-    Input_data <- fread(
-      glue( "input_files_next/{fontes_alterativas_atuacao[g]}"), 
-      encoding = encodguess)
-    
-    assert_that(
-      all(
-        c("tx_area_atuacao", "tx_subarea_atuacao", "ft_area_atuacao",
-          "cd_identificador_osc") %in% names(Input_data)
-      ))
-    
-    Input_data$tx_subarea_atuacao <- as.character(Input_data$tx_subarea_atuacao)
-    
-    # names(Input_data)
-    
-    newRows <- Input_data %>% 
-      mutate(
-        ft_area_atuacaoPadronizado = ft_area_atuacao,
-        ft_area_atuacao = paste0(ft_area_atuacao, "/", codigo_presente_att),
-        bo_oficial = TRUE, 
-        cd_identificador_osc = str_pad(as.character(cd_identificador_osc), 
-                                       width = 14,
-                                       side = "left", 
-                                       pad = "0")
-        ) %>% 
-
-      # Insere "id_osc"
-      left_join(idControl, by = "cd_identificador_osc") %>%
-      dplyr::filter(!is.na(id_osc)) %>% # Evita id NA
-      distinct(id_osc, .keep_all = TRUE) %>% # Evita duplicação dos campos
-      
-
-      select(id_osc, cd_identificador_osc, tx_area_atuacao,
-             tx_subarea_atuacao, ft_area_atuacao, bo_oficial,
-             ft_area_atuacaoPadronizado)
-    
-    tb_area_atuacao <- tb_area_atuacao %>%
-      bind_rows(newRows) %>%
-      arrange(id_osc)
-    
-    # table(tb_area_atuacao$ft_area_atuacao)
-    
-    # Transfere arquivo de "input_files_next" para "diretorio_input_att"
-    file.rename(
-      from = glue( "input_files_next/{fontes_alterativas_atuacao[g]}"), 
-      to = glue("{diretorio_att}input_files/{fontes_alterativas_atuacao[g]}")
-    )
-    
-    rm(Input_data, newRows)
-    rm(encodguess)
-  }
-  rm(g, fontes_alterativas_atuacao)
-
   tb_area_atuacao <- tb_area_atuacao %>%
     dplyr::filter(!is.na(id_osc)) # Evita id NA
   
@@ -765,6 +700,61 @@ if( !(61 %in% processos_att_atual) ) {
   
   rm(dc_area_atuacao, dc_subarea_atuacao)
   
+  
+  # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  ## Incorpora Cadastros e Certificados na Definição das áreas de atuação ####
+  #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  
+  
+  if(exists("tb_certificado") ||
+     file.exists(glue("{diretorio_att}output_files/tb_certificado.RDS"))) {
+    
+    message("Incorporando Cadastros e Certificados")
+    
+    if(!exists("tb_certificado")) {
+      tb_certificado <- readRDS(glue("{diretorio_att}output_files/tb_certificado.RDS"))
+    }  
+    
+    map_certificados_subarea <- tribble(
+      ~cd_certificado,  ~cd_area_atuacao, ~cd_subarea_atuacao, ~ ft_area_atuacao,
+      1,                 8,                26,                  "Certificado - Entidade Ambientalista",     
+      2,                 4,                NA,                  "Cadastro - CEBAS - Educação",     
+      3,                 2,                NA,                  "Cadastro - CEBAS - Saúde",        
+      6,                 5,                NA,                  "Cadastro - CEBAS - Assistência Social",
+      10,                2,                3,                   "Cadastro - CNES",                     
+      11,                5,                NA,                  "Cadastro - CNEAS",                    
+      12,                3,                6,                   "Cadastro - SALIC",                   
+    )
+    
+    cert_areas <- tb_certificado |> 
+      select(cd_identificador_osc, cd_certificado) |> 
+      left_join(idControl, by = "cd_identificador_osc") |> 
+      filter(!is.na(id_osc)) |> 
+      left_join(map_certificados_subarea, by = "cd_certificado") |> 
+      # Descarta certificados sem área mapeada (ex.: OSCIP), para não
+      # criar registros com área NA
+      filter(!is.na(cd_area_atuacao)) |> 
+      mutate(
+        bo_oficial = TRUE,
+        # Fonte padronizada (evita "NA" no texto após mesclar as fontes)
+        ft_area_atuacaoPadronizado = "Cadastros e Certificados"
+      ) |> 
+    select(
+      id_osc,           
+      cd_area_atuacao,        
+      cd_subarea_atuacao,
+      ft_area_atuacao,
+      bo_oficial,
+      ft_area_atuacaoPadronizado
+    )
+    
+    tb_area_atuacao <- tb_area_atuacao %>% 
+      bind_rows(cert_areas)
+    
+    rm(cert_areas, map_certificados_subarea)
+  }
+  
+  
   # Remove duplicatas da chave "id_osc & cd_area_atuacao & cd_subarea_atuacao"
   tb_area_atuacao <- tb_area_atuacao %>% 
     # Agrupa pela chave múltipla
@@ -772,10 +762,11 @@ if( !(61 %in% processos_att_atual) ) {
     # Ordena pela área de atuação (para evitar que a ordem importe)
     arrange(ft_area_atuacao) %>% 
     # Mescla as diferentes fontes dos dados:
-    mutate(ft_area_atuacao = paste0(unique(ft_area_atuacao), 
+    mutate(ft_area_atuacao = paste0(unique(na.omit(ft_area_atuacao)), 
                                     collapse = ", "), 
-           ft_area_atuacaoPadronizado = paste0(unique(ft_area_atuacaoPadronizado), 
-                                               collapse = ", ")) %>% 
+           ft_area_atuacaoPadronizado = paste0(
+             unique(na.omit(ft_area_atuacaoPadronizado)), 
+             collapse = ", ")) %>% 
     # Remove as duplicatas
     distinct(id_osc, cd_area_atuacao, cd_subarea_atuacao, 
              .keep_all = TRUE) %>% 
@@ -789,7 +780,10 @@ if( !(61 %in% processos_att_atual) ) {
   
   Control_Id_AreaAtuacao <- tbl(conexao_mosc, "tb_area_atuacao") %>% 
     select(id_area_atuacao, id_osc, cd_area_atuacao, cd_subarea_atuacao) %>% 
-    collect()
+    arrange(id_area_atuacao) |> 
+    collect() |> 
+    distinct(id_osc, cd_area_atuacao, cd_subarea_atuacao, .keep_all = TRUE) |> 
+    distinct(id_area_atuacao, .keep_all = TRUE)
   
   # Tabela para iserir os Ids
   tb_area_atuacao <- tb_area_atuacao %>% 

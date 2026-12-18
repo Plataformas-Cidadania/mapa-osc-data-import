@@ -119,6 +119,8 @@ if( !(31 %in% processos_att_atual) ) {
                                               DB_SubAreaRegras, 
                                               chuck_size = 10000, verbose = FALSE)
   
+
+  
   DB_OSC <- DB_OSC %>% 
     # Se não foi indentificado pelo sistema, colocar "Outras"
     mutate(micro_area_atuacao = ifelse(is.na(micro_area_atuacao), 
@@ -128,6 +130,8 @@ if( !(31 %in% processos_att_atual) ) {
     left_join(DB_AreaSubaria, by = "micro_area_atuacao")
   
   message(agora(), "   Final da rotina de terminação das áreas")
+  
+  
   
   # Salva Backup - CNAE Principal ####
   path_file_backup <- glue("{diretorio_att}intermediate_files/DB_OSC.RDS")

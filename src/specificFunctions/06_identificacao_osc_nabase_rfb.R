@@ -166,67 +166,55 @@ if( !(21 %in% processos_att_atual) ) {
   
   rm(NonOSCNames, find_OSC)
   
-  # Coloca as OSC que são OSCIP ####
-  # Na regra do MOSC, todas as OSCIP são OSC
-  message("Incorporando OSCIP")
   
-  if(file.exists("input_files_next/OSCIP_tidy.xlsm")) {
+  # Corrigir cnpj
+  tb_JoinOSC <- tb_JoinOSC |> 
+  mutate(cd_identificador_osc = str_pad(as.character(cnpj), 
+                                        width = 14, side = "left",
+                                        pad = 0))
+  
+  #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  ## Incorpora Cadastros e Certificados na Definição das OSC ####
+  #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  
+  # Guarda a identificação feita por CNAE e find_OSC (antes de cadastros e
+  # certificados) para registrar a fonte em ft_IsOSC mais adiante:
+  tb_JoinOSC <- tb_JoinOSC %>% 
+    mutate(IsOSC_find = IsOSC, 
+           cadastro_certificado = FALSE)
+  
+  if(exists("tb_certificado") ||
+     file.exists(glue("{diretorio_att}output_files/tb_certificado.RDS"))) {
     
-    library(readxl)
-    
-    OSCIP_df <- read_xlsx("input_files_next/OSCIP_tidy.xlsm", 
-                       sheet = "oscip_tidy")  
-    
-    
-    OSCIP <- OSCIP_df %>% 
-      dplyr::filter(UltimaAcao == 1 & Acao == "Qualificação") %>% 
-      rename(cd_identificador_osc = CNPJ_Formatado) %>% 
-      select(cd_identificador_osc) %>% 
-      # Corrigir cd_identificador_osc (pad)
-      mutate(cd_identificador_osc = str_pad(cd_identificador_osc, 
-                                            width = 14, side = "left",
-                                            pad = 0)) %>% 
-      unlist() %>% as.character()
+    message("Incorporando Cadastros e Certificados")
+  
+    if(!exists("tb_certificado")) {
+      tb_certificado <- readRDS(glue("{diretorio_att}output_files/tb_certificado.RDS"))
+    }  
     
     tb_JoinOSC <- tb_JoinOSC %>% 
-      mutate(
-        # Se for classificada como OSCIP, colocar nesta variávei
-        eh_oscip = cnpj %in% OSCIP,
-        
-        # Toda OSCIP é OSC
-        IsOSC = IsOSC | eh_oscip, 
-        
-        # Vou deixar NA para a fonte da atualização OSC quando tiver 
-        # identificação pela OSCIP:
-        ft_IsOSC = ifelse(IsOSC, glue("findOSC.R_{codigo_presente_att}"), NA)
+      mutate(cadastro_certificado = cd_identificador_osc %in% tb_certificado$cd_identificador_osc,
+    
+             IsOSC = IsOSC | cadastro_certificado, 
       )
     
-    # table(tb_JoinOSC$eh_oscip)
-    
-    # Processa dados OSCIP
-    
-    # Resgata as informações das OSC já existentes
-    oscip_old <- tbl(conexao_mosc, "tb_certificado") %>% 
-      dplyr::filter(
-        cd_certificado == 4,
-        dt_fim_certificado > today() | is.na(dt_fim_certificado) 
-        ) %>%  
-      collect() 
-    
-    
-    # Remove OSC com certificado vencido # TODO
-    
-    # Adiciona novos registros de OSC # TODO
-    
-    
-    # names(OSCIP_df)
-    
-    rm(OSCIP, OSCIP_df, oscip_old)
-    
+    # table(tb_JoinOSC$cadastro_certificado)
   } else {
-    message("Arquivo de OSCIPs não encontrado")
+    
+    # Sem cadastros e certificados, a identificação de OSC fica só com
+    # CNAE, find_OSC e legado do banco. O processo 131 concluído sem o
+    # arquivo indica falha (ex.: salva_backup = FALSE e sessão reiniciada).
+    assert_that(
+      !(131 %in% processos_att_atual),
+      msg = paste0("O processo 131 consta como concluído, mas não há ",
+                   "'tb_certificado' na memória nem em 'output_files/'.")
+    )
+    
+    warning("'tb_certificado' não encontrada: cadastros e certificados ",
+            "NÃO foram usados na identificação das OSC.", call. = FALSE)
   }
-  
+      
+
   #  Inserindo OSCs que estavam na última versão do Banco ####
   # (princípio de não deletar OSC do banco exclusivamente pelo find_OSC)
   # bkp <- tb_JoinOSC
@@ -248,21 +236,21 @@ if( !(21 %in% processos_att_atual) ) {
                                           pad = 0)) %>% 
     unlist() %>% as.character()
   
-  # table(tb_JoinOSC$era_osc_ultima_att)
+  
   
   # Incorpora WhiteList
   if( file.exists("tab_auxiliares/WhiteList.csv") ) {
     
     WhiteList <- try(
       fread("tab_auxiliares/WhiteList.csv") %>% 
-      dplyr::filter(ativo == 1) %>% 
-      select(cd_identificador_osc) %>% 
-      # Corrigir cd_identificador_osc (pad)
-      mutate(cd_identificador_osc = str_pad(as.character(cd_identificador_osc), 
-                                            width = 14, side = "left",
-                                            pad = 0)) %>% 
-      unlist() %>% as.character()
-      )
+        dplyr::filter(ativo == 1) %>% 
+        select(cd_identificador_osc) %>% 
+        # Corrigir cd_identificador_osc (pad)
+        mutate(cd_identificador_osc = str_pad(as.character(cd_identificador_osc), 
+                                              width = 14, side = "left",
+                                              pad = 0)) %>% 
+        unlist() %>% as.character()
+    )
     
     # Confere se os CNPJ estão nos dados
     # WhiteList %in% tb_JoinOSC$cnpj
@@ -277,7 +265,7 @@ if( !(21 %in% processos_att_atual) ) {
   # Colocar em tb_JoinOSC a variável de se ela estava ativa na última
   # atualização:
   tb_JoinOSC <- tb_JoinOSC %>% 
-    mutate(era_osc_ultima_att = cnpj %in% osc_ultima_att,
+    mutate(era_osc_ultima_att = cd_identificador_osc %in% osc_ultima_att,
     
            # Se houver alguma OSC identificada no passado, manter essa 
            # identificação:
@@ -286,9 +274,21 @@ if( !(21 %in% processos_att_atual) ) {
            # Vou deixar NA para a fonte da atualização OSC quando tiver 
            # identificação da OSC pelo legado, para a informação do passado
            # prevaleça aqui:
-           ft_IsOSC = ifelse(IsOSC, glue("findOSC.R_{codigo_presente_att}"), NA))
+           ft_IsOSC = case_when(
+             !IsOSC ~ NA_character_,
+             # Identificada pelo CNAE/find_OSC:
+             IsOSC_find %in% TRUE ~ paste0("findOSC.R_", 
+                                           codigo_presente_att),
+             # Identificada só por cadastros e certificados:
+             cadastro_certificado ~ paste0("CadastrosCertificados_", 
+                                           codigo_presente_att),
+             # Só pelo legado (comportamento atual preservado):
+             TRUE ~ paste0("findOSC.R_", codigo_presente_att)))
+  
+  # table(tb_JoinOSC$era_osc_ultima_att)
   
   rm(osc_ultima_att, tb_osc)
+  
   
   # Extrai data de Fechamento das OSC ####
   tb_JoinOSC <- tb_JoinOSC %>% 
@@ -316,7 +316,6 @@ if( !(21 %in% processos_att_atual) ) {
   # Salva tabela com o registro do fechamento OSC:
   DtFechamentoOSC <- tb_JoinOSC %>% 
     dplyr::filter(IsOSC, !is.na(dt_fechamento_osc)) %>% 
-    rename(cd_identificador_osc = cnpj) %>%
     select(cd_identificador_osc, IsOSC, cd_situacao_cadastral, 
            dt_fechamento_osc, nr_ano_fechamento_osc) %>% 
     mutate(dt_ultima_att = as.character(today()))

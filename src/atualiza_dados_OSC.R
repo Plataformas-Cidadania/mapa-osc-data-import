@@ -51,7 +51,7 @@ definicoes$att_teste <- FALSE
 definicoes$salva_backup <- TRUE
 
 # Existem novos dados RAIS nesta atualização?
-definicoes$atualiza_RAIS <- TRUE
+definicoes$atualiza_RAIS <- FALSE
 
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -104,7 +104,6 @@ source("src/specificFunctions/10_insere_dados_rais.R")
 
 # Insere Dados do quadro societário
 source("src/specificFunctions/10c_insere_quadro_societario.R")
-
 
 # Insere Dados do quadro societário
 source("src/specificFunctions/10d_insere_transfere_gov.R")

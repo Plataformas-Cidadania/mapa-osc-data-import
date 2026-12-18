@@ -492,7 +492,7 @@ fwrite(Dados_publico,
        glue("{diretorio_att}output_files/{hoje_txt}_MOSC_baseDivulgacao.csv"), 
        sep = ";", dec = ",")
 
-rm(Dados, Dados2, Dados_semContato)
+rm(Dados, Dados2, Dados_semContato, Dados_publico)
 dbDisconnect(conexao_mosc)
 rm(conexao_mosc)
 rm(hoje_txt)

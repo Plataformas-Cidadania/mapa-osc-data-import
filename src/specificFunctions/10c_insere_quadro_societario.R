@@ -365,7 +365,7 @@ WHERE {filtrorfb_2};"
     TipoAtt = "fim", 
     id_att = id_presente_att, 
     id_processo = 11, 
-    path_file_backup = ifelse(definicoes$salva_backup, path_file_backup, NULL))
+    path_file_backup = if(definicoes$salva_backup) path_file_backup else NULL)
   
   rm(path_file_backup, tb_quadro_societario)
   # ls()

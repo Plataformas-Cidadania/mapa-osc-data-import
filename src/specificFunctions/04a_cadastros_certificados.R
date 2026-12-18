@@ -572,14 +572,7 @@ if( !(131 %in% processos_att_atual) ) {
     
     # Insere dados novos dos certificados
     tb_certificado <- bind_rows(tb_certificado, cneas_data_tidy)
-    
-    # Move o arquivo de dados CNEAS para 'input_files'
-    file.rename(
-      from = cneas_input_file,
-      to = paste0(diretorio_att, "input_files/", 
-                  str_remove(cneas_input_file, "^input_files_next/"))
-    )
-    
+
     # Limpa Memória
     # Remove os objetos do CNEAS (os dados já estão em tb_certificado)
     rm(cneas_input_file, cneas_data_raw, cneas_data_tidy,
@@ -1349,15 +1342,7 @@ if( !(131 %in% processos_att_atual) ) {
       "CEBAS-Saúde: {nrow(cebas_saude_data_tidy)} registros incluídos em ",
       "tb_certificado"
     ))
-    
-    # Regra: arquivo processado vai para input_files/
-    # Move o arquivo de dados CEBAS-Saúde para 'input_files'
-    file.rename(
-      from = cebas_saude_input_file,
-      to = paste0(diretorio_att, "input_files/", 
-                  str_remove(cebas_saude_input_file, "^input_files_next/"))
-    )
-    
+
     # Limpa Memória
     rm(cebas_saude_input_file, cebas_saude_data_raw, cebas_saude_data_tidy,
        dt_dados_certificado, dt_hoje_cebas_saude, FonteCEBASSaude)
@@ -2207,13 +2192,8 @@ if( !(131 %in% processos_att_atual) ) {
       tb_oscip_pendencias,
       glue("{diretorio_att}output_files/tb_oscip_pendencias.RDS")
     )
-    
-    file.copy(
-      from = paste0("input_files_next/", oscip_arquivos),
-      to = paste0(diretorio_att, "input_files/", oscip_arquivos),
-      overwrite = TRUE
-    )
-    
+  
+
     # Limpa Memória
     rm(path_oscip_consol, FonteOSCIP, dt_status_oscip, dt_dados_oscip,
        oscip_converte_data, oscip_cnpj_valido, oscip_le_aba,
@@ -2250,7 +2230,13 @@ if( !(131 %in% processos_att_atual) ) {
   # Salva arquivo Backup ####
   path_file_backup <- glue("{diretorio_att}output_files/tb_certificado.RDS")
   
-  if(definicoes$salva_backup) saveRDS(tb_certificado, path_file_backup)
+  if(definicoes$salva_backup) {
+    saveRDS(tb_certificado, path_file_backup)
+    saveRDS(tb_cebas_saude_pendencias, glue("{diretorio_att}output_files/tb_cebas_saude_pendencias.RDS"))
+    saveRDS(tb_certificado_pendencias, glue("{diretorio_att}output_files/tb_certificado_pendencias.RDS"))
+    saveRDS(tb_certificado_proposta_delecao, glue("{diretorio_att}output_files/tb_certificado_proposta_delecao.RDS"))
+    saveRDS(tb_oscip_pendencias, glue("{diretorio_att}output_files/tb_oscip_pendencias.RDS"))
+  }
   
   # Atualiza controle de processos ####
   processos_att_atual <- unique(c(processos_att_atual[processos_att_atual != 130], 131))
@@ -2287,4 +2273,3 @@ if( !(131 %in% processos_att_atual) ) {
   }
 
 # Fim ####
-  

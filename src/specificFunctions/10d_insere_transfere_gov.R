@@ -21,19 +21,18 @@
 ## Outputs:
 
 
-# bibliotecas necessárias:
-library(httr)
-library(readr)
-
-conflicts_prefer(readr::locale)
-
-
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 # Extrai informações do TransfereGov ####
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 # Executa o processo se não foi feito
 if( !(121 %in% processos_att_atual) ) {
+  
+  # bibliotecas necessárias:
+  library(httr)
+  library(readr)
+  
+  conflicts_prefer(readr::locale)
   
   message("Insere dados do TransfereGOV")
   Sys.sleep(2) # Dar um tempo apenas para o usuário ler as mensagens da atualização
@@ -50,75 +49,96 @@ if( !(121 %in% processos_att_atual) ) {
   
   
   # URLs e nomes dos arquivos
-  CamposAtualizacao <- fread("tab_auxiliares/CamposAtualizacao.csv") %>% 
+  campos_siconv <- fread("tab_auxiliares/CamposAtualizacao.csv") %>% 
     dplyr::filter(schema_receita == definicoes$schema_receita)
   
-  url_proposta <- CamposAtualizacao %>% 
+  url_proposta <- campos_siconv %>% 
     dplyr::filter(campos == "url_proposta") %>% 
     pull(nomes)
   
-  url_convenio <- CamposAtualizacao %>% 
+  url_convenio <- campos_siconv %>% 
     dplyr::filter(campos == "url_convenio") %>% 
     pull(nomes)
   
-  url_emendas <- CamposAtualizacao %>% 
+  url_emendas <- campos_siconv %>% 
     dplyr::filter(campos == "url_emendas") %>% 
     pull(nomes)
   
-  zip_proposta <- CamposAtualizacao %>% 
+  zip_proposta <- campos_siconv %>% 
     dplyr::filter(campos == "zip_proposta") %>% 
     pull(nomes) %>% 
     paste0(diretorio_att, "input_files/", .)
   
-  zip_convenio <- CamposAtualizacao %>% 
+  zip_convenio <- campos_siconv %>% 
     dplyr::filter(campos == "zip_convenio") %>% 
     pull(nomes) %>% 
     paste0(diretorio_att, "input_files/", .)
   
-  zip_emendas <- CamposAtualizacao %>% 
+  zip_emendas <- campos_siconv %>% 
     dplyr::filter(campos == "zip_emendas") %>% 
     pull(nomes) %>% 
     paste0(diretorio_att, "input_files/", .)
   
   # Garante que todas regerências são únicas:
   assert_that(
-    c(url_convenio, url_emendas, url_proposta, zip_convenio, zip_emendas,
-      zip_proposta) %>% 
+    list(url_convenio, url_emendas, url_proposta, 
+         zip_convenio, zip_emendas, zip_proposta) %>% 
       map_int(length) %>% 
       magrittr::equals(1) %>% 
-      all()
+      all(), 
+    msg = paste0("Faltam parâmetros de URL/zip em ", 
+                 "'CamposAtualizacao.csv' (ou há valores repetidos)")
   )
   
   
-  if(!file.exists(zip_proposta) | !file.exists(zip_convenio)) {
+  # Tabela com as URLs e os destinos dos arquivos a baixar
+  arquivos <- tibble(
+    url = c(url_proposta, url_convenio, url_emendas),
+    zip = c(zip_proposta, zip_convenio, zip_emendas)
+  )
+  
+  if(!all(file.exists(arquivos$zip))) {
     # Download dos arquivos
     message("Baixando arquivos...")
     
     # Cria diretório siconv
-    if(!dir.exists(glue(diretorio_att, "/input_files/dados_siconv")) ) { 
-      dir.create(glue(diretorio_att, "/input_files/dados_siconv"))
-    }
+    dir.create(dirname(zip_proposta), recursive = TRUE, showWarnings = FALSE)
     
-    library(httr)
-    
+    # Baixa só o que falta. O arquivo só recebe o nome final depois de
+    # baixado sem erro e validado como zip (sem arquivo parcial).
     # GET ignora a verificação de SSL e grava direto no disco
-    GET(
-      url = url_proposta,
-      write_disk(zip_proposta, overwrite = TRUE),
-      config(ssl_verifypeer = FALSE) 
-    )
-    
-    GET(
-      url = url_convenio,
-      write_disk(zip_convenio, overwrite = TRUE),
-      config(ssl_verifypeer = FALSE) 
-    )
-    
-    GET(
-      url = url_emendas,
-      write_disk(zip_emendas, overwrite = TRUE),
-      config(ssl_verifypeer = FALSE) 
-    )
+    pwalk(arquivos, function(url, zip, pausa_min = 3, pausa_max = 6) {
+      
+      if(file.exists(zip)) return(invisible(NULL))
+      
+      zip_tmp <- paste0(zip, ".tmp")
+      
+      tryCatch({
+        resposta <- GET(
+          url = url,
+          write_disk(zip_tmp, overwrite = TRUE),
+          config(ssl_verifypeer = FALSE) 
+        )
+        
+        # Interrompe se o servidor respondeu com erro (404, 500 etc.)
+        stop_for_status(resposta)
+        
+        # Interrompe se o arquivo baixado não for um zip válido
+        unzip(zip_tmp, list = TRUE)
+        
+        file.rename(zip_tmp, zip)
+        
+      }, error = function(e) {
+        unlink(zip_tmp)
+        stop("Falha ao baixar '", url, "': ", conditionMessage(e), 
+             call. = FALSE)
+      })
+      
+      # Pausa aleatória entre requisições
+      Sys.sleep(sample(pausa_min:pausa_max, 1))
+      
+      rm(zip_tmp)
+    })
   }
   
   assert_that(file.exists(zip_proposta))
@@ -136,12 +156,22 @@ if( !(121 %in% processos_att_atual) ) {
     str_subset("\\.csv$")
   
   
-  # Ler os dados diretamente dos arquivos zip para a memória
+  # Extrai os CSVs para uma pasta temporária em disco, pois a leitura via
+  # conexão (unz) falha com vroom 1.6.5 ("tentativa de aplicar uma
+  # não-função"). A pasta é apagada logo após a leitura.
+  dir_csv <- file.path(dirname(zip_proposta), "csv_tmp")
+  dir.create(dir_csv, recursive = TRUE, showWarnings = FALSE)
+  
+  unzip(zip_proposta, files = csv_proposta, exdir = dir_csv)
+  unzip(zip_convenio, files = csv_convenio, exdir = dir_csv)
+  unzip(zip_emendas, files = csv_emenda, exdir = dir_csv)
+  
+  # Ler os dados dos CSVs extraídos para a memória
   # readr remove automaticamente o BOM do arquivo
-  print("Lendo dados dos arquivos zip...")
+  print("Lendo dados dos arquivos csv...")
   
   dados_proposta <- read_delim(
-    unz(zip_proposta, csv_proposta),
+    file.path(dir_csv, csv_proposta),
     delim = ";",
     locale = locale(encoding = "UTF-8", decimal_mark = ","),
     col_select = c(
@@ -153,11 +183,11 @@ if( !(121 %in% processos_att_atual) ) {
   )
   
   dados_convenio <- read_delim(
-    unz(zip_convenio, csv_convenio),
+    file.path(dir_csv, csv_convenio),
     delim = ";",
     locale = locale(encoding = "UTF-8", decimal_mark = ","),
     col_select = c(
-      ID_PROPOSTA, NR_CONVENIO, SIT_CONVENIO,
+      ID_PROPOSTA, NR_CONVENIO, SIT_CONVENIO, IND_ASSINADO,
       DIA_INIC_VIGENC_CONV, DIA_FIM_VIGENC_CONV,
       VL_GLOBAL_CONV, VL_REPASSE_CONV
     ),
@@ -167,7 +197,7 @@ if( !(121 %in% processos_att_atual) ) {
   
   # Dados das emendas parlamentares:
   dados_emendas <- read_delim(
-    unz(zip_emendas, csv_emenda),
+    file.path(dir_csv, csv_emenda),
     delim = ";",
     locale = locale(encoding = "UTF-8"),
     col_select = ID_PROPOSTA,
@@ -177,15 +207,25 @@ if( !(121 %in% processos_att_atual) ) {
     dplyr::filter(ID_PROPOSTA != "", !is.na(ID_PROPOSTA)) %>%
     pull(ID_PROPOSTA)
   
+  # Apaga os CSVs extraídos (os zips originais permanecem)
+  unlink(dir_csv, recursive = TRUE)
+  rm(dir_csv)
+  
   rm(csv_proposta, csv_convenio, csv_emenda,
      zip_proposta, zip_convenio, zip_emendas,
      url_proposta, url_convenio, url_emendas,
-     CamposAtualizacao)
+     campos_siconv, arquivos)
   
   # Mesclar os dados 
   print("Processando dados...")
   
+  # Garante que a situação de assinatura está preenchida
+  assert_that(!anyNA(dados_convenio$IND_ASSINADO), 
+              msg = "'IND_ASSINADO' com valores ausentes no TransfereGov")
+  
   dados_mesclados <- dados_convenio %>% 
+    # Mantém só convênios firmados (exclui propostas não aceitas/assinadas)
+    dplyr::filter(IND_ASSINADO == "SIM") %>% 
     left_join(dados_proposta, by = "ID_PROPOSTA") %>% 
     mutate(
       bo_possui_emenda = ID_PROPOSTA %in% dados_emendas
@@ -233,7 +273,7 @@ if( !(121 %in% processos_att_atual) ) {
       nr_valor_total_projeto = VL_GLOBAL_CONV,
       cd_municipio = COD_MUNIC_IBGE,
       nr_numero_proposta = NR_PROPOSTA,
-      nr_numero_instrumento = NR_CONVENIO,
+      tx_numero_convenio = NR_CONVENIO
     ) %>% 
     
     # Resgata o id_osc antigo.
@@ -242,7 +282,8 @@ if( !(121 %in% processos_att_atual) ) {
                                      width = 14, 
                                      side = "left", 
                                      pad = "0"), 
-      nr_numero_instrumento = as.integer(nr_numero_instrumento)
+      # Convênios alfanuméricos (ex.: 7AACHS) ficam com NA no campo inteiro
+      nr_numero_instrumento = suppressWarnings(as.integer(tx_numero_convenio))
     ) %>% 
     
     left_join(idControl, by = "cd_identificador_osc") %>% 
@@ -252,7 +293,7 @@ if( !(121 %in% processos_att_atual) ) {
     
     # Formata dados:
     mutate(
-      tx_nome_projeto = paste0("Parceria ", nr_numero_instrumento),
+      tx_nome_projeto = paste0("Parceria ", tx_numero_convenio),
       
       cd_status_projeto = case_when(
         
@@ -280,7 +321,8 @@ if( !(121 %in% processos_att_atual) ) {
           "Prestação de Contas Comprovada em Análise"
         ) ~ 2, # Finalizado
         
-        SIT_CONVENIO %in% c("Cancelado", "Convênio Anulado"
+        SIT_CONVENIO %in% c("Cancelado", "Convênio Anulado",
+          "Convênio Rescindido"
         ) ~ 1, # Arquivado,  cancelado ou indeferido
         
         TRUE ~ 5, # Outro
@@ -304,9 +346,8 @@ if( !(121 %in% processos_att_atual) ) {
       tx_descricao_projeto = OBJETO_PROPOSTA,
       
       # Coloca o número do convênio e da proposta do id exeterno
-      tx_identificador_projeto_externo = paste0("proposta:", ID_PROPOSTA,
-                                                "|", 
-                                                "convenio:", nr_numero_instrumento),
+      tx_identificador_projeto_externo = paste0(
+        "proposta:", ID_PROPOSTA, "|", "convenio:", tx_numero_convenio),
       bo_oficial = TRUE,
       cd_uf = as.integer(str_sub(as.character(cd_municipio), 1, 2)),
       
@@ -329,6 +370,12 @@ if( !(121 %in% processos_att_atual) ) {
       ft_numero_proposta = fonte_carga,
       ft_numero_instrumento = fonte_carga,
       ft_possui_emenda = fonte_carga,
+    ) %>% 
+    
+    # Ajusta os tipos para a tabela de destino (campos inteiros):
+    mutate(
+      cd_status_projeto = as.integer(cd_status_projeto),
+      cd_municipio = as.integer(cd_municipio)
     ) %>% 
     
     # Organiza dados por início do projeto:
@@ -376,47 +423,49 @@ if( !(121 %in% processos_att_atual) ) {
       ft_numero_proposta,
       nr_numero_instrumento,
       ft_numero_instrumento,
+      ID_PROPOSTA,
     )
   
   # Cria nova chave primária para os dados:
   
-  ## Baixa chaves antigas:
+  # A chave do convênio é o ID_PROPOSTA (único no TransfereGov). Ele também
+  # está gravado em 'tx_identificador_projeto_externo' no banco. Não se usa
+  # o número do convênio, pois alguns são alfanuméricos (ex.: 7AACHS).
+  assert_that(!anyDuplicated(transferegov_tidy$ID_PROPOSTA), 
+              msg = "'ID_PROPOSTA' duplicado nos dados do TransfereGov")
   
-  # Resgata o ID já existente das OSC
+  ## Baixa chaves antigas:
   idProjetos <- tbl(conexao_mosc, "tb_projeto") %>% 
-    select(id_projeto, cd_status_projeto, tx_identificador_projeto_externo, 
-           nr_numero_instrumento) %>% 
+    select(id_projeto, cd_status_projeto, tx_identificador_projeto_externo) %>% 
     collect() %>% 
     rename(old_id = id_projeto) %>% 
-    # Formata dados
     mutate(
-      NR_CONVENIO = tx_identificador_projeto_externo, 
-      NR_CONVENIO = str_remove_all(NR_CONVENIO, fixed(".")),
-      NR_CONVENIO = str_remove_all(NR_CONVENIO, fixed("-")),
-      NR_CONVENIO = str_remove_all(NR_CONVENIO, fixed(" ")),
-      NR_CONVENIO = ifelse(NR_CONVENIO == "", NA, NR_CONVENIO),
-      NR_CONVENIO = str_extract(NR_CONVENIO, "convenio.*"),
-      NR_CONVENIO = str_remove(NR_CONVENIO, fixed("convenio:")),
-      NR_CONVENIO = as.integer(NR_CONVENIO),
-      
-      # Dar preferência à variável 'nr_numero_instrumento', caso ela não 
-      # estiver presente, usar NR_CONVENIO:
-      nr_numero_instrumento = ifelse(is.na(nr_numero_instrumento), NR_CONVENIO, 
-                                     nr_numero_instrumento), 
-      
-      nr_numero_instrumento = as.integer(nr_numero_instrumento),
-      
-      # Verifica se há casos de projetos do MOSC que "desapareceram" 
-      # do TransfereGOV:
-      check_missing = 
-        !(nr_numero_instrumento %in% transferegov_tidy$nr_numero_instrumento),
-      
-      # Só vale para projetos finalizados ou em andamento:
-      check_missing = check_missing & (cd_status_projeto %in% c(2, 4, 5) ),
+      ID_PROPOSTA = as.numeric(str_extract(
+        tx_identificador_projeto_externo, "(?<=proposta:)[0-9]+"))
     ) %>% 
-    filter(!is.na(nr_numero_instrumento), nr_numero_instrumento != 0) %>% 
-    select(old_id, nr_numero_instrumento, check_missing) %>% 
-    distinct(nr_numero_instrumento, .keep_all = TRUE)
+    dplyr::filter(!is.na(ID_PROPOSTA)) %>% 
+    
+    # Conta as linhas de cada par (id, proposta) no banco
+    add_count(old_id, ID_PROPOSTA, name = "n_linhas") %>% 
+    
+    # Se houver mais de um id para a mesma proposta, mantém o menor
+    arrange(old_id) %>% 
+    distinct(ID_PROPOSTA, .keep_all = TRUE) %>% 
+    
+    # Se o mesmo id estiver ligado a mais de uma proposta (vínculos
+    # legados), mantém a proposta mais frequente. As demais recebem id novo
+    arrange(old_id, desc(n_linhas), ID_PROPOSTA) %>% 
+    distinct(old_id, .keep_all = TRUE) %>% 
+    
+    mutate(
+      # Verifica se há casos de projetos do MOSC que "desapareceram" do
+      # TransfereGOV (ou deixaram de ser convênios firmados):
+      check_missing = !(ID_PROPOSTA %in% transferegov_tidy$ID_PROPOSTA),
+      
+      # Só vale para projetos já cadastrados com status diferente de 6:
+      check_missing = check_missing & (cd_status_projeto %in% c(1, 2, 3, 4, 5))
+    ) %>% 
+    select(old_id, ID_PROPOSTA, check_missing)
   
   # sum(idProjetos$check_missing)
   
@@ -428,30 +477,31 @@ if( !(121 %in% processos_att_atual) ) {
            ft_status_projeto = fonte_carga) %>% 
     select(id_projeto, cd_status_projeto, ft_status_projeto)
   
-  
-  # nrow(idProjetos)
-  # length(unique(idProjetos$nr_numero_instrumento))
-  # 
-  # nrow(transferegov_tidy)
-  # length(unique(transferegov_tidy$nr_numero_instrumento))
-  # 
-  
   # Insere id nos convênios existentes:
   tb_projeto <- transferegov_tidy %>% 
-    distinct(nr_numero_instrumento, .keep_all = TRUE) %>% 
-    left_join(select(idProjetos, old_id, nr_numero_instrumento), 
-              by = "nr_numero_instrumento") %>% 
+    left_join(select(idProjetos, old_id, ID_PROPOSTA), by = "ID_PROPOSTA") %>% 
     rename(id_projeto = old_id) %>% 
+    select(-ID_PROPOSTA) %>% 
     bind_rows(alterar_status)
   
   # sum(is.na(tb_projeto$id_projeto))
   # nrow(tb_projeto) - sum(is.na(tb_projeto$id_projeto))
   
-  # Insere novos IDs:
-  NovosIds <- max(idProjetos$old_id) + seq_len(sum(is.na(tb_projeto$id_projeto)))
-  tb_projeto$id_projeto[is.na(tb_projeto$id_projeto)] <- NovosIds
+  # Insere novos IDs, a partir do maior id de TODA a tabela do banco (não só
+  # dos projetos já ligados ao TransfereGOV), para evitar colisões:
+  max_id <- tbl(conexao_mosc, "tb_projeto") %>% 
+    summarise(max_id = max(id_projeto, na.rm = TRUE)) %>% 
+    pull(max_id) %>% 
+    as.integer()
   
-  rm(NovosIds, idProjetos, transferegov_tidy, alterar_status, fonte_carga)
+  sem_id <- is.na(tb_projeto$id_projeto)
+  tb_projeto$id_projeto[sem_id] <- max_id + seq_len(sum(sem_id))
+  
+  assert_that(!anyDuplicated(tb_projeto$id_projeto), 
+              msg = "Há 'id_projeto' duplicado em 'tb_projeto'")
+  
+  rm(idProjetos, transferegov_tidy, alterar_status, fonte_carga, max_id, 
+     sem_id)
   
   # Salva arquivos de endereços das OSC
   if(definicoes$salva_backup) {
@@ -459,7 +509,6 @@ if( !(121 %in% processos_att_atual) ) {
   }
   
   rm(dados_mesclados, idControl)
-  rm(tb_projeto)
   gc()
   # ls()
   
@@ -469,9 +518,9 @@ if( !(121 %in% processos_att_atual) ) {
     TipoAtt = "fim", 
     id_att = id_presente_att, 
     id_processo = 12, 
-    path_file_backup = ifelse(definicoes$salva_backup, 
-                              glue("{diretorio_att}output_files/tb_projeto.RDS"), 
-                              NULL))
+    path_file_backup = if(definicoes$salva_backup) {
+      glue("{diretorio_att}output_files/tb_projeto.RDS")
+    } else NULL)
 
 } else {
   

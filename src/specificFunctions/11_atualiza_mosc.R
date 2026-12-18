@@ -13,6 +13,11 @@ library(RODBC)
 library(RPostgres)
 library(jsonlite)
 
+# TODO :
+##> 1. Colocar todas as formatações de dados desse script nos script (como 
+##> 06_identificacao_osc_nabase_rfb.R)
+##>
+
 # Atualiza controle de processos (tb_processos_atualizacao)  
 if(!definicoes$att_teste) atualiza_processos_att(
   TipoAtt = "inicio", 
@@ -75,6 +80,16 @@ if(!exists('tb_osc')) {
   tb_osc <- readRDS(glue("{diretorio_att}output_files/tb_osc.RDS"))
 }
 
+# Alteração por causa do CNPJ alfanumérico:
+tb_osc <- tb_osc |> 
+  mutate(
+    cd_identificador_osc_int = as.numeric(cd_identificador_osc),
+    
+    cd_identificador_osc = str_pad(as.character(cd_identificador_osc), 
+                                   width = 14, 
+                                   side = "left", 
+                                   pad = "0"),
+  )
 
 
 # Executa atualização
@@ -111,6 +126,7 @@ tb_dados_gerais[["ft_fechamento_osc"]] <- as.character(tb_dados_gerais[["ft_fech
 tb_dados_gerais[["cd_matriz_filial"]] <- as.integer(tb_dados_gerais[["cd_matriz_filial"]])
 tb_dados_gerais[["nr_ano_fechamento_osc"]] <- as.integer(tb_dados_gerais[["nr_ano_fechamento_osc"]])
 
+
 # Esta variável tem um interpretação diferente no banco de dados antigo e novo (investigar!)
 # tb_dados_gerais[["dt_ano_cadastro_cnpj"]] <- NA_Date_
 tb_dados_gerais[["dt_ano_cadastro_cnpj"]] <- as_date(tb_dados_gerais[["dt_ano_cadastro_cnpj"]])
@@ -133,112 +149,50 @@ gc()
 # Atualiza tb_dados_gerais (data de fechamento): ####
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
+# Carrega dados:
+if(!exists('tb_dados_gerais')) {
+  DtFechamentoOSC <- readRDS(glue("{diretorio_att}intermediate_files/DtFechamentoOSC.RDS"))
+}
 
-# TO DO: colocar no mesmo padrão das outras bases o carregamento de dados
+# Busca no banco só os id_osc cujas chaves estão em DtFechamentoOSC
+# (semi_join com copy = TRUE cria uma tabela temporária no servidor)
+old_data <- tbl(conexao_mosc, "tb_osc") |>
+  select(id_osc, cd_identificador_osc) |>
+  semi_join(distinct(DtFechamentoOSC, cd_identificador_osc), 
+            by = "cd_identificador_osc", copy = TRUE) |>
+  collect()
 
-# Carrega dados RDS:
-# DtFechamentoOSC <- readRDS(glue("{diretorio_att}intermediate_files/DtFechamentoOSC.RDS"))
-DtFechamentoOSC <- readRDS(glue("{diretorio_att}intermediate_files/DtFechamentoOSC.RDS"))
-
-# Carrega id_osc
-old_data <- try(
-  dbGetQuery(
-    conexao_mosc, 
-    paste0("SELECT id_osc, cd_identificador_osc FROM tb_osc",
-           # " LIMIT 500", 
-           ";")
-  )
-)
-
-# View(old_data)
-
-DtFechamentoOSC <- DtFechamentoOSC %>% 
-  mutate(ft_fechamento_osc = paste0("CNPJ/SRF/MF/", codigo_presente_att), 
-         dt_fechamento_osc = ymd(dt_fechamento_osc), 
-         cd_identificador_osc = as.numeric(cd_identificador_osc), 
-         dt_ultima_att = ymd(dt_ultima_att)
-         ) %>% 
-  left_join(old_data, by = "cd_identificador_osc")
-
-rm(old_data)
-
-# names(DtFechamentoOSC)
-# sum(is.na(DtFechamentoOSC$id_osc))
-# sum(is.na(DtFechamentoOSC$id_osc)) / nrow(DtFechamentoOSC)
-
-# Faz upload da tabela temporária com as linhas de atualização
-if(dbExistsTable(conexao_mosc, "update_temp")) dbRemoveTable(conexao_mosc, "update_temp")
-dbWriteTable(conexao_mosc, "update_temp", DtFechamentoOSC)
+# Insere id_osc em DtFechamentoOSC
+DtFechamentoOSC_Update <- DtFechamentoOSC |>
+  left_join(old_data, by = "cd_identificador_osc") |> 
+  filter(!is.na(id_osc)) |> 
+  mutate(
+    ft_fechamento_osc = paste0("CNPJ/SRF/MF/", codigo_presente_att),
+    dt_fechamento_osc = ymd(dt_fechamento_osc),
+    cd_identificador_osc = as.character(cd_identificador_osc),
+    dt_ultima_att = ymd(dt_ultima_att),
+    nr_ano_fechamento_osc = as.integer(nr_ano_fechamento_osc),
+  ) |> 
+  select(id_osc, 
+         cd_situacao_cadastral, 
+         dt_fechamento_osc, 
+         nr_ano_fechamento_osc, 
+         ft_fechamento_osc)
 
 
-# Insere atualizações de dt_fechamento_osc
-query_JoinUpdate <- glue("UPDATE tb_dados_gerais \n",
-                         " SET dt_fechamento_osc = update_temp.dt_fechamento_osc \n",
-                         " FROM update_temp \n",
-                         " WHERE tb_dados_gerais.id_osc",
-                         " = update_temp.id_osc",
-                         ";")
-# query_JoinUpdate
+# Executa atualização
+Atualizacao <- AtualizaDados(Conexao = conexao_mosc, 
+                             DadosNovos = DtFechamentoOSC_Update, 
+                             Chave = "id_osc", 
+                             Table_NameAntigo = "tb_dados_gerais", 
+                             verbose = TRUE, 
+                             samples = TRUE)
 
-# Retira os Triggers para poder atualizar mais rápido
-# dbExecute(conexao_mosc, 
-#           glue("ALTER TABLE tb_dados_gerais DISABLE TRIGGER ALL;") )
-
-
-# Executa a inserção das colunas
-dbExecute(conexao_mosc, query_JoinUpdate)
-
-
-# Insere atualizações de nr_ano_fechamento_osc
-query_JoinUpdate <- glue("UPDATE tb_dados_gerais \n",
-                         " SET nr_ano_fechamento_osc = update_temp.nr_ano_fechamento_osc \n",
-                         " FROM update_temp \n",
-                         " WHERE tb_dados_gerais.id_osc",
-                         " = update_temp.id_osc",
-                         ";")
-# query_JoinUpdate
-
-# Executa a inserção das colunas
-dbExecute(conexao_mosc, query_JoinUpdate)
-
-
-# Insere atualizações de ft_fechamento_osc
-query_JoinUpdate <- glue("UPDATE tb_dados_gerais \n",
-                         " SET ft_fechamento_osc = update_temp.ft_fechamento_osc \n",
-                         " FROM update_temp \n",
-                         " WHERE tb_dados_gerais.id_osc",
-                         " = update_temp.id_osc",
-                         ";")
-# query_JoinUpdate
-
-# Executa a inserção das colunas
-dbExecute(conexao_mosc, query_JoinUpdate)
-
-
-# Insere atualizações de dt_fechamento_osc
-query_JoinUpdate <- glue("UPDATE tb_dados_gerais \n",
-                         " SET dt_fechamento_osc = update_temp.dt_fechamento_osc \n",
-                         " FROM update_temp \n",
-                         " WHERE tb_dados_gerais.id_osc",
-                         " = update_temp.id_osc",
-                         ";")
-# query_JoinUpdate
-
-# Executa a inserção das colunas
-dbExecute(conexao_mosc, query_JoinUpdate)
-
-# Recoloca os triggers
-# dbExecute(conexao_mosc, 
-#           glue("ALTER TABLE tb_dados_gerais ENABLE TRIGGER ALL;") )
-
-
-rm(query_JoinUpdate)
-
-# Apaga a tabela temporária
-if(dbExistsTable(conexao_mosc, "update_temp")) dbRemoveTable(conexao_mosc, "update_temp")
-
-rm(DtFechamentoOSC)
+assert_that(Atualizacao)
+rm(Atualizacao, DtFechamentoOSC_Update)
+rm(old_data, DtFechamentoOSC)
 gc()
+
 
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 # Atualiza tb_contato: ####
@@ -309,6 +263,8 @@ if(!exists('tb_area_atuacao')) {
 
 # Corrige tipos de dado
 tb_area_atuacao[["id_osc"]] <- as.integer(tb_area_atuacao[["id_osc"]])
+tb_area_atuacao[["cd_area_atuacao"]] <- as.integer(tb_area_atuacao[["cd_area_atuacao"]])
+tb_area_atuacao[["cd_subarea_atuacao"]] <- as.integer(tb_area_atuacao[["cd_subarea_atuacao"]])
 
 # Executa atualização
 Atualizacao <- AtualizaDados(Conexao = conexao_mosc,
@@ -323,35 +279,140 @@ rm(Atualizacao, tb_area_atuacao)
 gc()
 
 
-if(FALSE) {
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Atualiza tb_quadro_societario: ####
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+message("Inserindo dados da tabela 'tb_quadro_societario'")
+
+# Carrega dados:
+if(!exists('tb_quadro_societario')) {
+  tb_quadro_societario <- readRDS(glue("{diretorio_att}output_files/tb_quadro_societario.RDS"))
+}
+
+# Corrige tipos de dado
+tb_quadro_societario[["id_osc"]] <- as.integer(tb_quadro_societario[["id_osc"]])
+
+# Exclui os vínculos de quem saiu da organização ####
+# Regra de negócio (decisão jurídica): quem não consta mais na tabela nova
+# perde a linha no banco, sem guardar histórico (sem data de saída).
+# Chave: id_osc + CPF (11 dígitos) + nome do sócio, a mesma da etapa 10c.
+# A exclusão vale só para organizações presentes na tabela nova: as demais
+# ficam intactas (ver relatório de contagens abaixo).
+
+# Salvaguardas: tabela nova não pode estar vazia nem ter chave incompleta
+assert_that(nrow(tb_quadro_societario) > 0,
+            msg = "A tabela nova do quadro societário está vazia!")
+
+assert_that(
+  !anyNA(tb_quadro_societario[c("id_osc", "tx_cpf_socio", "tx_nome_socio")]),
+            msg = "Há id_osc, CPF ou nome ausentes na tabela nova!")
+
+# Salva dados históricos:
+tb_quadro_societario_old <- tbl(conexao_mosc, "tb_quadro_societario") |> 
+  collect()
+
+saveRDS(
+  tb_quadro_societario_old, 
+  glue("{diretorio_att}intermediate_files/tb_quadro_societario_old.Rds")
+  )
+
+# Contagem de linhas antes da atualização
+n_antes <- tb_quadro_societario_old |> 
+  count() |> pull(n) |> as.numeric()
+
+# Chaves da tabela nova e organizações que nela aparecem
+chave_nova <- tb_quadro_societario |> 
+  mutate(chave = paste0(id_osc, "_", 
+                        str_pad(tx_cpf_socio, 11, "left", "0"), "_", 
+                        tx_nome_socio)) |> 
+  pull(chave)
+
+orgs_novas <- unique(tb_quadro_societario$id_osc)
+
+# Linhas atuais do banco, com a mesma chave
+quadro_banco <- tbl(conexao_mosc, "tb_quadro_societario") |> 
+  select(id_quadro_societario, id_osc, tx_cpf_socio, tx_nome_socio) |> 
+  collect() |> 
+  mutate(chave = paste0(id_osc, "_", 
+                        str_pad(as.character(tx_cpf_socio), 11, "left", "0"),
+                        "_", tx_nome_socio))
+
+# Só entram na exclusão as organizações que aparecem na tabela nova
+ids_excluir <- quadro_banco |> 
+  filter(id_osc %in% orgs_novas, !chave %in% chave_nova) |> 
+  select(id_quadro_societario)
+
+message("Organizações do banco sem registro na tabela nova (preservadas): ",
+        n_distinct(quadro_banco$id_osc[!quadro_banco$id_osc %in% orgs_novas]))
+
+message("Linhas do quadro societário a excluir: ", nrow(ids_excluir))
+
+# Exclui no banco, pela chave primária (sem coluna auxiliar)
+if(nrow(ids_excluir) > 0) {
+  # Amostra das linhas excluídas, para conferência
+  message("Amostra de id_quadro_societario excluídos: ",
+          paste(head(sample(ids_excluir$id_quadro_societario), 20),
+                collapse = ", "))
   
-  # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-  # Atualiza tb_quadro_societario: ####
-  # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-  
-  message("Inserindo dados da tabela 'tb_quadro_societario'")
-  
-  # Carrega dados:
-  if(!exists('tb_quadro_societario')) {
-    tb_quadro_societario <- readRDS(glue("{diretorio_att}output_files/tb_quadro_societario.RDS"))
-  }
-  
-  # Corrige tipos de dado
-  tb_quadro_societario[["id_osc"]] <- as.integer(tb_quadro_societario[["id_osc"]])
-  
-  # Executa atualização
-  Atualizacao <- AtualizaDados(Conexao = conexao_mosc,
-                               DadosNovos = tb_quadro_societario,
-                               Chave = "id_quadro_societario",
-                               Table_NameAntigo = "tb_quadro_societario",
-                               verbose = TRUE,
-                               samples = TRUE)
-  
-  assert_that(Atualizacao)
-  rm(Atualizacao, tb_quadro_societario)
-  gc()
-  
-  
+  rows_delete(
+    tbl(conexao_mosc, "tb_quadro_societario"), 
+    ids_excluir,
+    by = "id_quadro_societario", 
+    copy = TRUE, 
+    in_place = TRUE,
+    unmatched = "ignore"
+    )
+}
+
+# Conferência da exclusão e ids que restaram no banco
+ids_banco_pos <- tbl(conexao_mosc, "tb_quadro_societario") |> 
+  select(id_quadro_societario) |> 
+  collect() |> 
+  pull(id_quadro_societario)
+
+n_pos_exclusao <- length(ids_banco_pos)
+n_excluidas <- n_antes - n_pos_exclusao
+
+assert_that(n_excluidas == nrow(ids_excluir),
+            msg = "Linhas excluídas diferem das linhas selecionadas!")
+
+n_inserir_esperado <- sum(!tb_quadro_societario$id_quadro_societario %in% 
+                            ids_banco_pos)
+
+rm(chave_nova, orgs_novas, quadro_banco, ids_excluir, ids_banco_pos)
+rm(tb_quadro_societario_old)
+
+# Executa atualização
+Atualizacao <- AtualizaDados(Conexao = conexao_mosc,
+                             DadosNovos = tb_quadro_societario,
+                             Chave = "id_quadro_societario",
+                             Table_NameAntigo = "tb_quadro_societario",
+                             verbose = TRUE,
+                             samples = TRUE)
+
+assert_that(Atualizacao)
+
+# Relatório de contagens do quadro societário ####
+n_depois <- tbl(conexao_mosc, "tb_quadro_societario") |> 
+  count() |> pull(n) |> as.numeric()
+
+n_inseridas <- n_depois - n_pos_exclusao
+
+message(glue("Quadro societário - antes: {n_antes} | ",
+             "excluídas: {n_excluidas} | inseridas: {n_inseridas} | ",
+             "final: {n_depois}"))
+
+assert_that(n_antes - n_excluidas + n_inseridas == n_depois,
+            n_inseridas == n_inserir_esperado,
+            msg = "As contagens do quadro societário não batem!")
+
+rm(n_antes, n_excluidas, n_pos_exclusao, n_inserir_esperado, n_depois,
+   n_inseridas)
+rm(Atualizacao, tb_quadro_societario)
+gc()
+
+
   # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
   # Atualiza tb_projeto ####
   # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -382,10 +443,9 @@ if(FALSE) {
                                samples = TRUE)
   
   assert_that(Atualizacao)
-  rm(Atualizacao, tb_quadro_societario)
+  rm(Atualizacao, tb_projeto)
   gc()
   
-}
 
 
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
