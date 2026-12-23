@@ -51,6 +51,8 @@ library(RPostgres)
 # Baixa os dados da Receita, se não tiver sido feito ainda
 # "11": Processo 1 (baixar bases de dados brutas RFB) e 1 (completo)
 if( !(11 %in% processos_att_atual) ) {
+  
+  message("Início : ", format(now(), "%Y-%m-%d %H:%M:%S"))
 
   ## Checagens preliminares ####
   assert_that("credenciais_rfb" %in% names(definicoes), 
@@ -284,6 +286,8 @@ WHERE {filtrorfb_2};"
   dbDisconnect(conexao_rfb)
   rm(conexao_rfb)
   gc()
+  
+  message("Fim : ", format(now(), "%Y-%m-%d %H:%M:%S"))
   
 } else {
   

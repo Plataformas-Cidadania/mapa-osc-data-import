@@ -50,6 +50,7 @@ library(assertthat)
 if( !(21 %in% processos_att_atual) ) {
   
   message("Identificação OSC via Razão Social")
+  message("Início : ", format(now(), "%Y-%m-%d %H:%M:%S"))
   
   Sys.sleep(2) # Dar um tempo apenas para o usuário ler as mensagens da atualização
   
@@ -356,6 +357,7 @@ if( !(21 %in% processos_att_atual) ) {
   rm(DtFechamentoOSC)
   rm(tb_JoinOSC) # não vamos mais utilizar esses dados
   gc()
+  message("Fim : ", format(now(), "%Y-%m-%d %H:%M:%S"))
   
   } else {
     

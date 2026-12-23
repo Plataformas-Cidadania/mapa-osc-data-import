@@ -160,6 +160,7 @@ if( !(131 %in% processos_att_atual) ) {
   
   
   message("Processamento de Cadastros e Certificados")
+  message("Início : ", format(now(), "%Y-%m-%d %H:%M:%S"))
   
   Sys.sleep(2) # Dar um tempo apenas para o usuário ler as mensagens da atualização
   
@@ -2256,6 +2257,8 @@ if( !(131 %in% processos_att_atual) ) {
   rm(baixa_arquivo, extrai_info_pagina, cria_novos_ids)
   ls()
   gc()
+  
+  message("Fim : ", format(now(), "%Y-%m-%d %H:%M:%S"))
   
   } else {
     

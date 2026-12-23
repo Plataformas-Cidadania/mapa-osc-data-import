@@ -38,17 +38,6 @@
 ## Outputs:
 # (nenhum)
 
-# bibliotecas necessárias:
-library(magrittr)
-library(dplyr)
-library(dbplyr)
-library(glue)
-library(stringr)
-library(lubridate)
-library(assertthat)
-library(DBI)
-library(RODBC)
-library(RPostgres) 
 
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 # Desmembramento da base RFB ####
@@ -62,6 +51,20 @@ library(RPostgres)
 if( !(61 %in% processos_att_atual) ) {
   
   message("Desmembramento da base RFB")
+  message("Início : ", format(now(), "%Y-%m-%d %H:%M:%S"))
+  
+  # bibliotecas necessárias:
+  library(magrittr)
+  library(dplyr)
+  library(dbplyr)
+  library(glue)
+  library(stringr)
+  library(lubridate)
+  library(assertthat)
+  library(DBI)
+  library(RODBC)
+  library(RPostgres) 
+  
   Sys.sleep(2) # Dar um tempo apenas para o usuário ler as mensagens da atualização
   
   assert_that(file.exists(glue("{diretorio_att}intermediate_files/LatLonOSC.RDS")),
@@ -184,10 +187,6 @@ if( !(61 %in% processos_att_atual) ) {
   tb_osc[["tx_apelido_osc"]] <- NA_character_
   tb_osc[["ft_apelido_osc"]] <- NA_character_
   
-  # Como o padrão da base de dados é class("cd_identificador_osc") == numeric , 
-  # vou deixar assim
-  tb_osc[["cd_identificador_osc"]] <- as.numeric(tb_osc[["cd_identificador_osc"]])
-  
   # Salva Backup:
   if(definicoes$salva_backup) {
     
@@ -208,7 +207,6 @@ if( !(61 %in% processos_att_atual) ) {
     
     rm(path_file)
   }
-  
   
   
   # Tabela: tb_dados_gerais ####
@@ -269,12 +267,7 @@ if( !(61 %in% processos_att_atual) ) {
   
   # Remove strings vazias ("")
   tb_dados_gerais <- Empty2NA(tb_dados_gerais)
-  
-  # Como o padrão da base de dados é class("cd_identificador_osc") == numeric , 
-  # vou deixar assim
-  tb_dados_gerais[["cd_identificador_osc"]] <- as.numeric(tb_dados_gerais[["cd_identificador_osc"]])
-  
-  
+
   # Salva Backup:
   if(definicoes$salva_backup) {
     
@@ -600,9 +593,7 @@ if( !(61 %in% processos_att_atual) ) {
   }
   rm(idx_restritas_contato, j)
   
-  # Como o padrão da base de dados é class("cd_identificador_osc") == numeric , 
-  # vou deixar assim
-  tb_localizacao[["cd_identificador_osc"]] <- as.numeric(tb_localizacao[["cd_identificador_osc"]])
+  # Problemas de tipo de variável:
   tb_localizacao[["cd_municipio"]] <- as.numeric(tb_localizacao[["cd_municipio"]])
   tb_localizacao[["nr_cep"]] <- as.numeric(tb_localizacao[["nr_cep"]])
   
@@ -856,8 +847,14 @@ if( !(61 %in% processos_att_atual) ) {
   rm(FonteRFB)
   rm(DB_OSC)
   gc()
-  # rm(tb_osc, tb_dados_gerais, tb_contato, tb_contato2, 
-  #    tb_localizacao, tb_area_atuacao)
+ 
+  if(definicoes$salva_backup) {
+    rm(tb_osc, tb_dados_gerais, tb_contato, tb_contato2,  tb_localizacao, 
+       tb_area_atuacao)
+  }
+  
+  message("Fim : ", format(now(), "%Y-%m-%d %H:%M:%S"))
+  
   # ls()
   
   } else {
@@ -882,7 +879,6 @@ if( !(61 %in% processos_att_atual) ) {
     rm(tablesRFB, files, memoryOBJ)
     
     Sys.sleep(1)
-    
   }
 
 # Fim ####

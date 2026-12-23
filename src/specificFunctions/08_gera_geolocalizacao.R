@@ -16,8 +16,6 @@
 # install.packages("remotes")
 # remotes::install_github("ipeaGIT/geocodebr")
 
-library(geocodebr)
-
 ## Inputs:
 # definicoes
 
@@ -37,6 +35,10 @@ library(geocodebr)
 if( !(91 %in% processos_att_atual) ) {
   
   message("Extrai localização das OSC")
+  message("Início : ", format(now(), "%Y-%m-%d %H:%M:%S"))
+  
+  library(geocodebr)
+  
   Sys.sleep(2) # Dar um tempo apenas para o usuário ler as mensagens da atualização
   
   ## Início do processo ####
@@ -301,6 +303,7 @@ if( !(91 %in% processos_att_atual) ) {
     rm(geo_loc, campos, HorarioFim, HorarioInicio)
     gc()
     # ls()
+    message("Fim : ", format(now(), "%Y-%m-%d %H:%M:%S"))
   
 } else {
   

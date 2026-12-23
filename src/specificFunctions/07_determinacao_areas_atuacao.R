@@ -51,6 +51,7 @@ library(RPostgres)
 if( !(31 %in% processos_att_atual) ) {
   
   message("Determinação das áreas de atuação OSC")
+  message("Início : ", format(now(), "%Y-%m-%d %H:%M:%S"))
   Sys.sleep(2) # Dar um tempo apenas para o usuário ler as mensagens da atualização
   
   ## Início do processo ####
@@ -209,6 +210,7 @@ if( !(31 %in% processos_att_atual) ) {
   rm(MultiAreas)
   gc()
   # ls()
+  message("Fim : ", format(now(), "%Y-%m-%d %H:%M:%S"))
   
 } else {
   
