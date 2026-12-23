@@ -26,6 +26,10 @@ library(RPostgres)
 # Esvazia diretório 'input_files_next'   ####
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
+message("Finalizando a rotina de atualização")
+message("Início : ", format(now(), "%Y-%m-%d %H:%M:%S"))
+
+
 # Somente esvaziar 'input_files_next' na atualização do banco de produção:
 if(definicoes$Banco_Atualização == "Produção") {
   # Lista arquivos de 'input_files_next'
@@ -162,6 +166,6 @@ query_AltRow <- glue("UPDATE tb_controle_atualizacao \n",
 dbExecute(conexao_mosc, query_AltRow)
 
 rm(query_AltRow)
-
+message("Fim : ", format(now(), "%Y-%m-%d %H:%M:%S"))
 
 # Fim ####

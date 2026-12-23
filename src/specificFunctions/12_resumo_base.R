@@ -27,6 +27,8 @@ library(RODBC)
 library(RPostgres)
 
 message("Iniciando extração de dados para CSV")
+message("Início : ", format(now(), "%Y-%m-%d %H:%M:%S"))
+
 Sys.sleep(2)
 
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -497,6 +499,6 @@ dbDisconnect(conexao_mosc)
 rm(conexao_mosc)
 rm(hoje_txt)
 gc()
-
+message("Fim : ", format(now(), "%Y-%m-%d %H:%M:%S"))
 
 # Fim ####

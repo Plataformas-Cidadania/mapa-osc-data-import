@@ -4,6 +4,7 @@
 
 # Created at 2024-03-01
 
+
 library(tidyverse)
 library(data.table)
 library(stringr)
@@ -17,6 +18,9 @@ library(jsonlite)
 ##> 1. Colocar todas as formatações de dados desse script nos script (como 
 ##> 06_identificacao_osc_nabase_rfb.R)
 ##>
+
+message("Início : ", format(now(), "%Y-%m-%d %H:%M:%S"))
+
 
 # Atualiza controle de processos (tb_processos_atualizacao)  
 if(!definicoes$att_teste) atualiza_processos_att(
@@ -83,7 +87,12 @@ if(!exists('tb_osc')) {
 # Alteração por causa do CNPJ alfanumérico:
 tb_osc <- tb_osc |> 
   mutate(
-    cd_identificador_osc_int = as.numeric(cd_identificador_osc),
+    # Transformar em NA se todo o CNPJ não for numérico
+    cd_identificador_osc_int = if_else(
+      str_detect(cd_identificador_osc, "^[0-9]+$"),
+      as.numeric(cd_identificador_osc),
+      0
+    ),
     
     cd_identificador_osc = str_pad(as.character(cd_identificador_osc), 
                                    width = 14, 
@@ -328,7 +337,14 @@ chave_nova <- tb_quadro_societario |>
                         tx_nome_socio)) |> 
   pull(chave)
 
-orgs_novas <- unique(tb_quadro_societario$id_osc)
+# Universo da exclusão: todas as organizações ativas (tb_osc já atualizada
+# acima). Assim, a organização que ficou sem nenhum sócio na tabela nova também
+# tem o quadro antigo excluído. Organizações inativas ficam intactas.
+orgs_novas <- tbl(conexao_mosc, "tb_osc") |> 
+  dplyr::filter(bo_osc_ativa) |> 
+  select(id_osc) |> 
+  collect() |> 
+  pull(id_osc)
 
 # Linhas atuais do banco, com a mesma chave
 quadro_banco <- tbl(conexao_mosc, "tb_quadro_societario") |> 
@@ -343,7 +359,12 @@ ids_excluir <- quadro_banco |>
   filter(id_osc %in% orgs_novas, !chave %in% chave_nova) |> 
   select(id_quadro_societario)
 
-message("Organizações do banco sem registro na tabela nova (preservadas): ",
+message("Organizações ativas sem nenhum sócio na tabela nova (esvaziadas): ",
+        n_distinct(quadro_banco$id_osc[
+          quadro_banco$id_osc %in% orgs_novas &
+            !quadro_banco$id_osc %in% tb_quadro_societario$id_osc]))
+
+message("Organizações do banco fora do universo ativo (preservadas): ",
         n_distinct(quadro_banco$id_osc[!quadro_banco$id_osc %in% orgs_novas]))
 
 message("Linhas do quadro societário a excluir: ", nrow(ids_excluir))
@@ -355,13 +376,16 @@ if(nrow(ids_excluir) > 0) {
           paste(head(sample(ids_excluir$id_quadro_societario), 20),
                 collapse = ", "))
   
-  rows_delete(
+  # Dentro de uma transação: ou exclui tudo, ou não exclui nada
+  dbWithTransaction(conexao_mosc, rows_delete(
     tbl(conexao_mosc, "tb_quadro_societario"), 
     ids_excluir,
     by = "id_quadro_societario", 
     copy = TRUE, 
     in_place = TRUE,
     unmatched = "ignore"
+    ))
+  invisible(NULL
     )
 }
 
@@ -508,5 +532,7 @@ if(!definicoes$att_teste) atualiza_processos_att(
 processos_att_atual <- unique(c(processos_att_atual[processos_att_atual != 40], 41))
 
 rm(AtualizaDados)
+
+message("Fim : ", format(now(), "%Y-%m-%d %H:%M:%S"))
 
 # Fim ####
