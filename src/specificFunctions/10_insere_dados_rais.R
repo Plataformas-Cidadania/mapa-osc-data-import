@@ -29,17 +29,6 @@
 ## Outputs:
 # (nenhum)
 
-# bibliotecas necessárias:
-library(magrittr)
-library(dplyr)
-library(dbplyr)
-library(glue)
-library(stringr)
-library(lubridate)
-library(assertthat)
-library(DBI)
-library(RODBC)
-library(RPostgres) 
 
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 # Insere Dados da RAIS ####
@@ -50,6 +39,20 @@ library(RPostgres)
 if( !(101 %in% processos_att_atual) & definicoes$atualiza_RAIS ) {
   
   message("Insere os dados da RAIS")
+  message("Início : ", format(now(), "%Y-%m-%d %H:%M:%S"))
+  
+  # bibliotecas necessárias:
+  library(magrittr)
+  library(dplyr)
+  library(dbplyr)
+  library(glue)
+  library(stringr)
+  library(lubridate)
+  library(assertthat)
+  library(DBI)
+  library(RODBC)
+  library(RPostgres) 
+  
   Sys.sleep(2) # Dar um tempo apenas para o usuário ler as mensagens da atualização
   
   assert_that(!is.null(definicoes$schemas_RAIS))
@@ -199,6 +202,8 @@ if( !(101 %in% processos_att_atual) & definicoes$atualiza_RAIS ) {
   rm(tb_relacoes_trabalho, tb_relacoes_trabalho2, Dados_RAIS)  
   rm(RAIS_OSC, conexao_RAIS, idControl)
   # ls()
+  message("Fim : ", format(now(), "%Y-%m-%d %H:%M:%S"))
+  
 } else {
   
   if(definicoes$atualiza_RAIS) {

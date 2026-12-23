@@ -8,19 +8,6 @@
 
 # Data de Criação do Scrip: 2026-01-20
 
-
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-# Setup ####
-#~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-## Inputs:
-# definicoes
-
-## Funções auxiliares:
-
-## Outputs:
-
-
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 # Extrai informações do TransfereGov ####
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -28,13 +15,17 @@
 # Executa o processo se não foi feito
 if( !(121 %in% processos_att_atual) ) {
   
+  
+  message("Insere dados do TransfereGOV")
+  message("Início : ", format(now(), "%Y-%m-%d %H:%M:%S"))
+  
   # bibliotecas necessárias:
   library(httr)
   library(readr)
   
   conflicts_prefer(readr::locale)
   
-  message("Insere dados do TransfereGOV")
+  
   Sys.sleep(2) # Dar um tempo apenas para o usuário ler as mensagens da atualização
   
   ## Início do processo ####
@@ -521,6 +512,8 @@ if( !(121 %in% processos_att_atual) ) {
     path_file_backup = if(definicoes$salva_backup) {
       glue("{diretorio_att}output_files/tb_projeto.RDS")
     } else NULL)
+  
+  message("Fim : ", format(now(), "%Y-%m-%d %H:%M:%S"))
 
 } else {
   

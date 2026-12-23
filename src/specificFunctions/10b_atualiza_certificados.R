@@ -18,19 +18,6 @@
 ## Outputs:
 # (nenhum)
 
-# bibliotecas necessárias:
-library(magrittr)
-library(dplyr)
-library(dbplyr)
-library(glue)
-library(stringr)
-library(lubridate)
-library(assertthat)
-library(DBI)
-library(RODBC)
-library(RPostgres) 
-library(readxl) 
-
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 # Insere Dados da RAIS ####
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -40,6 +27,21 @@ library(readxl)
 if(!(101 %in% processos_att_atual)) {
   
   message("Atualiza Certificados")
+  message("Início : ", format(now(), "%Y-%m-%d %H:%M:%S"))
+  
+  # bibliotecas necessárias:
+  library(magrittr)
+  library(dplyr)
+  library(dbplyr)
+  library(glue)
+  library(stringr)
+  library(lubridate)
+  library(assertthat)
+  library(DBI)
+  library(RODBC)
+  library(RPostgres) 
+  library(readxl) 
+  
   Sys.sleep(2) # Dar um tempo apenas para o usuário ler as mensagens da atualização
   
   ## Início do processo ####
@@ -223,6 +225,7 @@ if(!(101 %in% processos_att_atual)) {
   rm(tb_certificado, tb_id_certificados, Empty2NA, Check_PK_Rules, idControl)
   gc()
   # ls()
+  message("Fim : ", format(now(), "%Y-%m-%d %H:%M:%S"))
 }
 
 
