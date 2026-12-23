@@ -78,6 +78,11 @@ Sociedade Civil' nos servidores do IPEA (governo federal do Brasil)
 - Abra cada arquivo com um bloco explicando o objetivo do script e de
   cada seção. Comente cada bloco com objetivo específico, em nível 6 de
   10 (0 = nenhum comentário, 10 = um por linha) em código novo.
+- Funções vs. laços: em código novo, só crie função se o mesmo
+  procedimento se repetir três vezes ou mais no script. Abaixo disso,
+  escreva o código direto. Prefira laços `for` a funções (e a
+  `map_*`/`walk`) para repetir procedimentos, como percorrer bancos,
+  UFs ou arquivos.
 - Chame `rm()` também ao fim de cada `if` ou loop (quando o objeto não
   for mais usado) e ao fim de funções, mesmo depois do `return`.
 - Pausa entre requisições: em qualquer código novo que faça requisições
