@@ -808,11 +808,19 @@ AtualizaDados <- function(Conexao,
         
         dbExecute(Conexao, paste0("ANALYZE ", NomeTemp, ";"))
         
-        # Valor novo (geometria é convertida pelo PostGIS)
-        ExprTemp <- if(EhGeo) {
-          paste0("public.ST_GeomFromText(s.", ColSQL, ", 4674)")
+        # Valor novo (geometria é convertida pelo PostGIS) e condição de
+        # "valor diferente do atual". Para geometria, o operador "=" do
+        # PostGIS fica em 'public' (fora do search_path) e o IS DISTINCT
+        # FROM direto dá erro de ambiguidade. Compara-se o binário (EWKB).
+        if(EhGeo) {
+          ExprTemp <- paste0("public.ST_GeomFromText(s.", ColSQL, ", 4674)")
+          CondTemp <- paste0(
+            "public.ST_AsEWKB(t.", ColSQL, ") IS DISTINCT FROM\n",
+            "    public.ST_AsEWKB(", ExprTemp, ")"
+          )
         } else {
-          paste0("s.", ColSQL)
+          ExprTemp <- paste0("s.", ColSQL)
+          CondTemp <- paste0("t.", ColSQL, " IS DISTINCT FROM ", ExprTemp)
         }
         
         LinhasAtualizadas <- dbExecute(
@@ -822,12 +830,12 @@ AtualizaDados <- function(Conexao,
             "SET ", ColSQL, " = ", ExprTemp, "\n",
             "FROM ", NomeTemp, " AS s\n",
             "WHERE t.", ChaveSQL, " = s.", ChaveSQL, "\n",
-            "AND t.", ColSQL, " IS DISTINCT FROM ", ExprTemp, ";")
+            "AND ", CondTemp, ";")
         )
         
         dbExecute(Conexao, paste0("DROP TABLE IF EXISTS pg_temp.", 
                                   NomeTemp, ";"))
-        rm(NomeTemp, ExprTemp)
+        rm(NomeTemp, ExprTemp, CondTemp)
         
       } 
       
