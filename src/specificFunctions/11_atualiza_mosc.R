@@ -302,12 +302,11 @@ if(!exists('tb_quadro_societario')) {
 # Corrige tipos de dado
 tb_quadro_societario[["id_osc"]] <- as.integer(tb_quadro_societario[["id_osc"]])
 
-# Exclui os vínculos de quem saiu da organização ####
-# Regra de negócio (decisão jurídica): quem não consta mais na tabela nova
-# perde a linha no banco, sem guardar histórico (sem data de saída).
-# Chave: id_osc + CPF (11 dígitos) + nome do sócio, a mesma da etapa 10c.
-# A exclusão vale só para organizações presentes na tabela nova: as demais
-# ficam intactas (ver relatório de contagens abaixo).
+# Histórico e exclusão de quem saiu do quadro societário ####
+# Regra de negócio: tb_quadro_societario guarda só o quadro atual das
+# organizações ativas. Quem saiu (ou está em organização inativa) vai para
+# tb_quadro_societario_historico, com a data de saída, e é excluído da tabela.
+# Chave de pessoa: id_osc + CPF (11 dígitos) + nome do sócio, como na etapa 10c.
 
 # Salvaguardas: tabela nova não pode estar vazia nem ter chave incompleta
 assert_that(nrow(tb_quadro_societario) > 0,
@@ -315,9 +314,33 @@ assert_that(nrow(tb_quadro_societario) > 0,
 
 assert_that(
   !anyNA(tb_quadro_societario[c("id_osc", "tx_cpf_socio", "tx_nome_socio")]),
-            msg = "Há id_osc, CPF ou nome ausentes na tabela nova!")
+  msg = "Há id_osc, CPF ou nome ausentes na tabela nova!")
 
-# Salva dados históricos:
+assert_that(!anyDuplicated(tb_quadro_societario$id_quadro_societario),
+            msg = "Há id_quadro_societario repetido na tabela nova!")
+
+assert_that(
+  dbExistsTable(conexao_mosc, Id(schema = "osc",
+                                 table = "tb_quadro_societario_historico")),
+  msg = "A tabela osc.tb_quadro_societario_historico não existe!")
+
+# Situação das organizações no MOSC (tb_osc já atualizada acima):
+situacao_osc <- tbl(conexao_mosc, "tb_osc") |> 
+  select(id_osc, bo_osc_ativa) |> 
+  collect()
+
+# A tabela nova não pode conter organização inativa:
+assert_that(
+  all(tb_quadro_societario$id_osc %in% 
+        situacao_osc$id_osc[situacao_osc$bo_osc_ativa]),
+  msg = "A tabela nova tem sócios de organizações inativas!")
+
+# Organizações ativas sem nenhum sócio na tabela nova (apenas informativo):
+message("Organizações ativas sem sócios na tabela nova: ",
+        sum(!situacao_osc$id_osc[situacao_osc$bo_osc_ativa] %in% 
+              tb_quadro_societario$id_osc))
+
+# Quadro antigo (ainda no banco) e cópia em disco:
 tb_quadro_societario_old <- tbl(conexao_mosc, "tb_quadro_societario") |> 
   collect()
 
@@ -327,66 +350,94 @@ saveRDS(
   )
 
 # Contagem de linhas antes da atualização
-n_antes <- tb_quadro_societario_old |> 
-  count() |> pull(n) |> as.numeric()
+n_antes <- nrow(tb_quadro_societario_old)
 
-# Chaves da tabela nova e organizações que nela aparecem
-chave_nova <- tb_quadro_societario |> 
-  mutate(chave = paste0(id_osc, "_", 
-                        str_pad(tx_cpf_socio, 11, "left", "0"), "_", 
-                        tx_nome_socio)) |> 
-  pull(chave)
+# Quem saiu: pessoa do quadro antigo ausente do novo na mesma organização.
+# Inclui todos os sócios das organizações inativas.
+chave_pessoa <- c("id_osc", "tx_cpf_socio", "tx_nome_socio")
 
-# Universo da exclusão: todas as organizações ativas (tb_osc já atualizada
-# acima). Assim, a organização que ficou sem nenhum sócio na tabela nova também
-# tem o quadro antigo excluído. Organizações inativas ficam intactas.
-orgs_novas <- tbl(conexao_mosc, "tb_osc") |> 
-  dplyr::filter(bo_osc_ativa) |> 
-  select(id_osc) |> 
-  collect() |> 
-  pull(id_osc)
+socios_saida <- tb_quadro_societario_old |> 
+  mutate(tx_cpf_socio = str_pad(as.character(tx_cpf_socio), 
+                                width = 11, side = "left", pad = "0")) |> 
+  anti_join(tb_quadro_societario, by = chave_pessoa) |> 
+  left_join(situacao_osc, by = "id_osc") |> 
+  mutate(
+    dt_saida_socio = as.Date(Sys.Date()),
+    # TRUE: saiu porque a organização foi baixada/anulada (inativa no MOSC)
+    bo_saida_osc_inativa = !coalesce(bo_osc_ativa, FALSE)
+  ) |> 
+  select(any_of(c(
+    "id_quadro_societario", "id_osc", "tx_nome_socio", "ft_nome_socio",
+    "tx_cpf_socio", "ft_cpf_socio", "tx_data_entrada_socio",
+    "ft_data_entrada_socio", "cd_qualificacao_socio",
+    "ft_qualificacao_socio", "cd_tipo_socio", "ft_tipo_socio",
+    "bo_oficial", "dt_saida_socio", "bo_saida_osc_inativa")))
 
-# Linhas atuais do banco, com a mesma chave
-quadro_banco <- tbl(conexao_mosc, "tb_quadro_societario") |> 
-  select(id_quadro_societario, id_osc, tx_cpf_socio, tx_nome_socio) |> 
-  collect() |> 
-  mutate(chave = paste0(id_osc, "_", 
-                        str_pad(as.character(tx_cpf_socio), 11, "left", "0"),
-                        "_", tx_nome_socio))
+# O banco antigo pode ter linhas repetidas (mesma organização, CPF, nome,
+# cargo e entrada, com ids diferentes). O histórico não aceita repetição
+# (restrição uq_hist_periodo): fica a linha de menor id_quadro_societario.
+chave_historico <- c(chave_pessoa, "cd_qualificacao_socio", 
+                     "tx_data_entrada_socio", "dt_saida_socio")
 
-# Só entram na exclusão as organizações que aparecem na tabela nova
-ids_excluir <- quadro_banco |> 
-  filter(id_osc %in% orgs_novas, !chave %in% chave_nova) |> 
+n_saida_bruto <- nrow(socios_saida)
+
+socios_saida <- socios_saida |> 
+  arrange(id_quadro_societario) |> 
+  distinct(across(all_of(chave_historico)), .keep_all = TRUE)
+
+message("Linhas repetidas descartadas do histórico: ", 
+        n_saida_bruto - nrow(socios_saida))
+
+# Evita duplicar o histórico se o script for executado de novo:
+historico_atual <- tbl(conexao_mosc, "tb_quadro_societario_historico") |> 
+  select(all_of(chave_historico)) |> 
+  collect()
+
+socios_saida <- socios_saida |> 
+  anti_join(historico_atual, by = chave_historico)
+
+message("Sócios que saíram (vão para o histórico): ", nrow(socios_saida))
+message("  dos quais por organização inativa: ", 
+        sum(socios_saida$bo_saida_osc_inativa))
+
+# O histórico é gravado ANTES da exclusão: se algo falhar, nada se perde
+# (uma nova execução não duplica, pelo anti_join acima). Sem
+# dbWithTransaction: com copy = TRUE o dbplyr já abre uma transação própria
+# para criar a tabela temporária (transações aninhadas dão erro), e o INSERT
+# é um único comando, portanto atômico.
+if(nrow(socios_saida) > 0) {
+  rows_append(
+    tbl(conexao_mosc, "tb_quadro_societario_historico"),
+    socios_saida,
+    copy = TRUE,
+    in_place = TRUE
+  )
+  invisible(NULL)
+}
+
+# Linhas a excluir de tb_quadro_societario: ids antigos que não existem mais
+# na tabela nova (pessoa que saiu, cargo extinto ou organização inativa).
+# Ids reaproveitados (mesmo cargo na mesma organização) permanecem e são
+# apenas atualizados pelo 'AtualizaDados' abaixo.
+ids_excluir <- tb_quadro_societario_old |> 
+  dplyr::filter(!id_quadro_societario %in% 
+                  tb_quadro_societario$id_quadro_societario) |> 
   select(id_quadro_societario)
-
-message("Organizações ativas sem nenhum sócio na tabela nova (esvaziadas): ",
-        n_distinct(quadro_banco$id_osc[
-          quadro_banco$id_osc %in% orgs_novas &
-            !quadro_banco$id_osc %in% tb_quadro_societario$id_osc]))
-
-message("Organizações do banco fora do universo ativo (preservadas): ",
-        n_distinct(quadro_banco$id_osc[!quadro_banco$id_osc %in% orgs_novas]))
 
 message("Linhas do quadro societário a excluir: ", nrow(ids_excluir))
 
-# Exclui no banco, pela chave primária (sem coluna auxiliar)
 if(nrow(ids_excluir) > 0) {
-  # Amostra das linhas excluídas, para conferência
-  message("Amostra de id_quadro_societario excluídos: ",
-          paste(head(sample(ids_excluir$id_quadro_societario), 20),
-                collapse = ", "))
-  
-  # Dentro de uma transação: ou exclui tudo, ou não exclui nada
-  dbWithTransaction(conexao_mosc, rows_delete(
+  # Um único DELETE (atômico: ou exclui tudo, ou nada). Sem
+  # dbWithTransaction, pois copy = TRUE já abre transação própria.
+  rows_delete(
     tbl(conexao_mosc, "tb_quadro_societario"), 
     ids_excluir,
     by = "id_quadro_societario", 
     copy = TRUE, 
     in_place = TRUE,
     unmatched = "ignore"
-    ))
-  invisible(NULL
-    )
+  )
+  invisible(NULL)
 }
 
 # Conferência da exclusão e ids que restaram no banco
@@ -404,8 +455,9 @@ assert_that(n_excluidas == nrow(ids_excluir),
 n_inserir_esperado <- sum(!tb_quadro_societario$id_quadro_societario %in% 
                             ids_banco_pos)
 
-rm(chave_nova, orgs_novas, quadro_banco, ids_excluir, ids_banco_pos)
-rm(tb_quadro_societario_old)
+rm(situacao_osc, chave_pessoa, chave_historico, n_saida_bruto, socios_saida,
+   historico_atual, ids_excluir,
+   ids_banco_pos, tb_quadro_societario_old)
 
 # Executa atualização
 Atualizacao <- AtualizaDados(Conexao = conexao_mosc,
@@ -437,9 +489,9 @@ rm(Atualizacao, tb_quadro_societario)
 gc()
 
 
-  # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-  # Atualiza tb_projeto ####
-  # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Atualiza tb_projeto ####
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
   
   message("Inserindo dados da tabela 'tb_projeto'")
   
