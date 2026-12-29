@@ -88,7 +88,43 @@ if( !(121 %in% processos_att_atual) ) {
     zip = c(zip_proposta, zip_convenio, zip_emendas)
   )
   
-  if(!all(file.exists(arquivos$zip))) {
+  # Evita baixar de novo arquivos já baixados nos testes de homologação:
+  if(
+    arquivos |>
+    pull(zip) |>
+    str_remove(paste0(diretorio_att)) |>
+    str_remove("input_files/") %>% 
+    paste0("input_files_next/", .) |>
+    file.exists() |>
+    all()
+  ) {
+    
+    message("Aproveitando dados SICONV já baixados")
+    
+    files_input_next <- arquivos |>
+      pull(zip) |>
+      str_remove(paste0(diretorio_att)) |>
+      str_remove("input_files/") %>% 
+      paste0("input_files_next/", .)
+    
+    for(i in seq_along(files_input_next)) {
+      # i <- 1 # Debug
+      
+      if (definicoes$Banco_Atualização == "Homologação") {
+        file.copy(from = files_input_next[[i]], 
+                  to = arquivos$zip[[i]])
+      }
+      
+      if (definicoes$Banco_Atualização == "Produção") {
+        file.rename(from = files_input_next[[i]], 
+                    to = arquivos$zip[[i]])
+      }
+    }
+    rm(files_input_next, i)
+  }
+  
+  
+  if( !all(file.exists(arquivos$zip)) ) {
     # Download dos arquivos
     message("Baixando arquivos...")
     
