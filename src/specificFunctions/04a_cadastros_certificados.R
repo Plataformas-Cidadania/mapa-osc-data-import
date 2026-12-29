@@ -181,6 +181,8 @@ if( !(131 %in% processos_att_atual) ) {
   # Dados Básicos para o Processamento ####
   #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
   
+  conflicts_prefer(purrr::set_names)
+  
   # Tabela de conversão de nomes de variáveis
   
   ConversaoCamposImport <- fread("tab_auxiliares/ConversaoCamposImport.csv")
@@ -338,6 +340,8 @@ if( !(131 %in% processos_att_atual) ) {
   
   
   if( any(str_detect(tolower(input_files), "cneas")) ) {
+    
+    message("Inserindo dados CNEAS")
    
     # Le o arquivo de dados:
     cneas_input_file <- paste0(
@@ -623,6 +627,8 @@ if( !(131 %in% processos_att_atual) ) {
   #> 4. Monta as linhas no formato de tb_certificado e acrescenta os perdidos.
   #> 5. retoma_linha_aberta e atribui_novos_ids definem o id_certificado.
   #> 6. Acrescenta a tb_certificado.
+  
+  message("Inserindo dados CNES")
 
   # Parâmetros (links e nomes de arquivos ficam em CamposAtualizacao.csv):
   CamposAtualizacao <- fread("tab_auxiliares/CamposAtualizacao.csv") %>% 
@@ -654,12 +660,39 @@ if( !(131 %in% processos_att_atual) ) {
     msg = "Parâmetros do CNES ausentes ou repetidos em CamposAtualizacao.csv"
   )
   
-  message("Baixando arquivo CNES")
+  # Evita baixar de novo arquivos já baixados nos testes de homologação:
+  if(  CamposAtualizacao |> 
+       filter(campos == "zip_cnes") |> 
+       pull(nomes) %>% 
+       paste0("input_files_next/", .) |> 
+       file.exists()
+  ) {
+    
+    file_input_next <- CamposAtualizacao |> 
+      filter(campos == "zip_cnes") |> 
+      pull(nomes) %>% 
+      paste0("input_files_next/", .) 
+    
+    if (definicoes$Banco_Atualização == "Homologação") {
+      file.copy(from = file_input_next, 
+                  to = path_destino)
+    }
+    
+    if (definicoes$Banco_Atualização == "Produção") {
+      file.rename(from = file_input_next, 
+                  to = path_destino)
+    }
+    
+    rm(file_input_next)
+  }
   
   # Download do arquivo (caso não tiver sido baixado). O ZIP fica guardado
   # na pasta de backup da atualização. A baixa_arquivo só grava o destino
   # depois de validar o ZIP, então uma falha não deixa arquivo parcial.
-  if(!file.exists(path_destino)) {
+  if( !file.exists(path_destino) ) {
+    
+    message("Baixando arquivo CNES")
+    
     tryCatch(
       baixa_arquivo(url_cnes, path_destino, referer = referer_cnes),
       error = function(e) {
@@ -667,6 +700,8 @@ if( !(131 %in% processos_att_atual) ) {
                   "{conditionMessage(e)}"), call. = FALSE)
       }
     )
+  } else {
+    message("Aproveitando dados já baixados CNES")
   }
   
   assert_that(file.exists(path_destino))
@@ -1378,8 +1413,6 @@ if( !(131 %in% processos_att_atual) ) {
   # https://dados.cultura.gov.br/dataset/incentivos-da-lei-rouanet 
   # https://api.salic.cultura.gov.br/docs#proponentes
   
-  conflicts_prefer(purrr::set_names)
-
   #> TIPO: cadastro (cd 12). Fim = quando a OSC deixou de constar na carga.
   #>
   #> FONTE: API pública do SALIC (Lei Rouanet, Ministério da Cultura),
@@ -1428,6 +1461,26 @@ if( !(131 %in% processos_att_atual) ) {
   dir_parcial_salic <- paste0(diretorio_att, "input_files/salic_parcial/")
   
   message("Obtendo dados do SALIC")
+  
+  # Evita baixar de novo arquivos já baixados nos testes de homologação:
+  if( file.exists("input_files_next/salic_raw.RDS") ) {
+    
+    message("Aproveitando dados SALIC já baixados")
+    
+    file_input_next <- "input_files_next/salic_raw.RDS"
+    
+    if (definicoes$Banco_Atualização == "Homologação") {
+      file.copy(from = file_input_next, 
+                to = path_destino_salic)
+    }
+    
+    if (definicoes$Banco_Atualização == "Produção") {
+      file.rename(from = file_input_next, 
+                  to = path_destino_salic)
+    }
+    
+    rm(file_input_next)
+  }
   
   # O resultado bruto fica guardado na pasta da atualização (cache): o
   # download completo leva muito tempo e só é refeito se o arquivo não existir
@@ -2232,6 +2285,7 @@ if( !(131 %in% processos_att_atual) ) {
   path_file_backup <- glue("{diretorio_att}output_files/tb_certificado.RDS")
   
   if(definicoes$salva_backup) {
+    
     saveRDS(tb_certificado, path_file_backup)
     saveRDS(tb_cebas_saude_pendencias, glue("{diretorio_att}output_files/tb_cebas_saude_pendencias.RDS"))
     saveRDS(tb_certificado_pendencias, glue("{diretorio_att}output_files/tb_certificado_pendencias.RDS"))
@@ -2255,6 +2309,8 @@ if( !(131 %in% processos_att_atual) ) {
   rm(id_max_certificado_old, idControl, input_files, tb_certificado_old)
   rm(trata_certificado_old, tipo_certificado)
   rm(baixa_arquivo, extrai_info_pagina, cria_novos_ids)
+  rm(tb_cebas_saude_pendencias, tb_certificado, tb_certificado_pendencias)
+  rm(tb_certificado_proposta_delecao, tb_oscip_pendencias)
   ls()
   gc()
   
