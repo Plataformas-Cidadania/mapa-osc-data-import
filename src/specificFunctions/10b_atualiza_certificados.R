@@ -1,231 +1,186 @@
 # Instituto de Economia Aplicada - IPEA
 
-# Objetivo do Script: Atualiza os dados dos certificados
+# Objetivo do Script: completa a chave 'id_osc' do tb_certificado (gerado na
+# etapa 04a) com os ids das organizações definidos na etapa 09. Na 04a, as
+# organizações novas ainda não tinham id_osc (ficava NA); aqui o id é
+# recuperado do idControl, que já inclui as organizações novas. O script
+# não lê nem grava nas tabelas do banco.
 
 # Autor do Script: Murilo Junqueira 
 # (m.junqueira@yahoo.com.br; murilo.junqueira@ipea.gov.br)
 
 # Data de Criação do Scrip: 2025-07-10
+# Reformulado em: 2026-12-23 (antes: lia planilhas de certificados; esse
+# papel passou para a etapa 04a)
 
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 # Setup ####
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 ## Inputs:
+# - tb_certificado (memória ou output_files/tb_certificado.RDS), da etapa 04a:
+#   com id_certificado completo e id_osc NA para organizações novas;
+# - idControl (output_files/idControl.RDS ou memória), da etapa 09.
 
 ## Funções auxiliares:
+# - Check_PK_Rules (generalFunctions).
 
 ## Outputs:
-# (nenhum)
+# - tb_certificado com id_osc completo (sobrescreve o RDS, se salva_backup).
+#   Linhas cujo CNPJ não está no idControl continuam com id_osc NA e não
+#   sobem para o banco (a coluna cd_identificador_osc é descartada só no
+#   upload).
 
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-# Insere Dados da RAIS ####
+# Atribui id_osc aos certificados ####
 #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 # Executa o processo se não foi feito anteriormente
 # "101": Processo 10 (Atualização dos Certificados) e 1 (completo)
 if(!(101 %in% processos_att_atual)) {
   
-  message("Atualiza Certificados")
+  message("Atribui id_osc aos certificados")
   message("Início : ", format(now(), "%Y-%m-%d %H:%M:%S"))
   
   # bibliotecas necessárias:
-  library(magrittr)
   library(dplyr)
-  library(dbplyr)
   library(glue)
   library(stringr)
   library(lubridate)
   library(assertthat)
-  library(DBI)
-  library(RODBC)
-  library(RPostgres) 
-  library(readxl) 
   
-  Sys.sleep(2) # Dar um tempo apenas para o usuário ler as mensagens da atualização
+  Sys.sleep(2) # Dar um tempo apenas para o usuário ler as mensagens
   
   ## Início do processo ####
-  processos_att_atual <- unique(c(processos_att_atual[processos_att_atual != 101], 100))
-
+  processos_att_atual <- unique(
+    c(processos_att_atual[processos_att_atual != 101], 100))
+  
   # Atualiza controle de processos (tb_processos_atualizacao)  
   if(!definicoes$att_teste) atualiza_processos_att(
     TipoAtt = "inicio", 
     id_att = id_presente_att, 
     id_processo = 10, 
-    processo_nome = "Atualiza Certificados")
+    processo_nome = "Atribui id_osc aos certificados")
   
   source("src/generalFunctions/Check_PK_Rules.R")
-  source("src/generalFunctions/Empty2NA.R")
   
-  # Resgata o ID já existente das OSC
-  idControl <- tbl(conexao_mosc, "tb_osc") %>% 
-    select(id_osc, cd_identificador_osc) %>% 
-    collect() %>% 
-    mutate(cd_identificador_osc = str_pad(as.character(cd_identificador_osc), 
+  ## Carrega os dados ####
+  
+  # tb_certificado da etapa 04a (memória ou arquivo salvo):
+  path_file_cert <- glue("{diretorio_att}output_files/tb_certificado.RDS")
+  
+  assert_that(
+    exists("tb_certificado") || file.exists(path_file_cert),
+    msg = "'tb_certificado' não encontrado na memória ou em arquivo salvo!"
+  )
+  
+  if(!exists("tb_certificado")) tb_certificado <- readRDS(path_file_cert)
+  
+  assert_that(
+    all(c("id_certificado", "id_osc", "cd_identificador_osc") %in% 
+          names(tb_certificado)),
+    msg = "Faltam id_certificado, id_osc ou cd_identificador_osc!"
+  )
+  
+  # idControl da etapa 09 (inclui as organizações novas). Prefere o arquivo:
+  path_idControl <- glue("{diretorio_att}output_files/idControl.RDS")
+  
+  assert_that(
+    file.exists(path_idControl) || exists("idControl"),
+    msg = "'idControl' não encontrado na memória ou em arquivo salvo!"
+  )
+  
+  if(file.exists(path_idControl)) idControl <- readRDS(path_idControl)
+  
+  idControl <- idControl |> 
+    select(id_osc, cd_identificador_osc) |> 
+    mutate(id_osc = as.integer(id_osc),
+           cd_identificador_osc = str_pad(as.character(cd_identificador_osc),
                                           width = 14, 
                                           side = "left", 
-                                          pad = "0"))
+                                          pad = "0")) |> 
+    rename(id_osc_idControl = id_osc)
   
-  # Resgata os dados já existentes sobre os certificados
-  tb_id_certificados <- tbl(conexao_mosc, "tb_certificado") %>% 
-    select(id_certificado, id_osc, cd_certificado) %>% 
-    collect()
+  assert_that(!anyNA(idControl$id_osc_idControl),
+              !anyDuplicated(idControl$cd_identificador_osc),
+              msg = "idControl com id_osc ausente ou CNPJ repetido (etapa 09)!")
   
+  ## Completa id_osc ####
   
-  ListRawFiles <- list.files("input_files_next", "^tb_certificado")
+  n_linhas <- nrow(tb_certificado)
   
-  # Base de dados para reunir os dados
-  tb_certificado <- tibble()
+  tb_certificado <- tb_certificado |> 
+    mutate(id_osc = as.integer(id_osc),
+           cd_identificador_osc = str_pad(as.character(cd_identificador_osc),
+                                          width = 14, 
+                                          side = "left", 
+                                          pad = "0")) |> 
+    left_join(idControl, by = "cd_identificador_osc")
   
-  for (i in seq_along(ListRawFiles)) {
-    # i <- 1
-    
-    encodguess <- glue("input_files_next/{ListRawFiles[i]}") %>% 
-      guess_encoding() %>% 
-      magrittr::extract2(1) %>% 
-      magrittr::extract2(1) %>%
-      magrittr::equals(c("ISO-8859-2", "ISO-8859-1", "Latin-1")) %>% 
-      any() %>% 
-      ifelse("Latin-1", 'UTF-8')
-    
-    if(str_detect(ListRawFiles[i], "\\.csv$")) {
-      RawFile <- fread(glue("input_files_next/{ListRawFiles[i]}"), 
-                       encoding = encodguess)
-    }
-    
-    if(str_detect(ListRawFiles[i], "\\.xlsx$|\\.xls$|\\.xlsm$")) {
-      RawFile <- read_xlsx(glue("input_files_next/{ListRawFiles[i]}"), 
-                           sheet = 1)
-    }
-    
-    CamposObrigadorios <- c("cd_certificado", 
-                            "dt_inicio_certificado", 
-                            "dt_fim_certificado",
-                            "bo_oficial", 
-                            "cd_municipio", 
-                            "cd_uf", 
-                            "ft_certificado")
-    
-    assert_that(
-      all(CamposObrigadorios %in% names(RawFile)), 
-      
-      msg = paste0("Falta os seguintes campos na tabela", ListRawFiles[i], ": ",
-                   names(RawFile)[
-                     !( CamposObrigadorios %in% names(RawFile) ) 
-                     ]))
-      
-    rm(CamposObrigadorios)
-    
-    NewRows <- RawFile %>% 
-      mutate(cd_identificador_osc = str_pad(as.character(cd_identificador_osc), 
-                                            width = 14, 
-                                            side = "left", 
-                                            pad = "0")) %>% 
-      # Adicona id_osc
-      left_join(idControl, by = "cd_identificador_osc") 
-    
-    %>% 
-      
-      # Somente inserir dados completos
-      dplyr::filter(!is.na(id_osc), 
-                    !is.na(dt_inicio_certificado), 
-                    !dt_inicio_certificado == "") %>% 
-      
-      # inserir id_certificado
-      left_join(tb_id_certificados, by = c("cd_certificado", "id_osc")) %>% 
-      
-      # Finaliza Variáveis
-      mutate(
-        ft_inicio_certificado = ft_certificado,
-        ft_fim_certificado = ft_certificado,
-        ft_municipio = ft_certificado,
-        ft_uf = ft_certificado
-      ) %>% 
-    
-      select(id_certificado,
-             id_osc,
-             cd_certificado,
-             tx_certificado,
-             dt_inicio_certificado,
-             dt_fim_certificado,
-             bo_oficial,
-             cd_municipio,
-             cd_uf,
-             ft_certificado,
-             ft_inicio_certificado,
-             ft_fim_certificado,
-             ft_municipio,
-             ft_uf)
-    
-    tb_certificado <- bind_rows(tb_certificado, NewRows)
-    
-    # Transfere arquivo de "input_files_next" para "diretorio_input_att"
-    file.rename(
-      from = glue( "input_files_next/{ListRawFiles[i]}"), 
-      to = glue("{diretorio_att}input_files/{ListRawFiles[i]}")
-    )
-    
-    rm(encodguess, RawFile, NewRows)
-  }
-  rm(i, ListRawFiles)
+  # O id que a 04a já trouxe (organização que já estava em tb_osc) tem que ser
+  # o mesmo do idControl; senão há inconsistência entre as etapas:
+  n_conflito <- sum(!is.na(tb_certificado$id_osc) & 
+                      !is.na(tb_certificado$id_osc_idControl) & 
+                      tb_certificado$id_osc != tb_certificado$id_osc_idControl)
   
+  assert_that(n_conflito == 0,
+              msg = glue("{n_conflito} linha(s) com id_osc diferente do ",
+                         "idControl!"))
   
-  # Cria novos números de id_certificado
-  if(sum(is.na(tb_certificado$id_certificado)) > 0) {
-    # id máximo antigo
-    Max_OldID <- max(tb_id_certificados$id_certificado, na.rm = TRUE)
-    
-    # Novos IDs
-    NewID <- seq(from = Max_OldID + 1, 
-                 to = Max_OldID + sum(is.na(tb_certificado$id_certificado)), 
-                 by = 1)
-    
-    # Adiciona novos IDs
-    tb_certificado$id_certificado[is.na(tb_certificado$id_certificado)] <- NewID
-    
-    assert_that(sum(is.na(tb_certificado$id_certificado)) == 0)
-
-    rm(Max_OldID, NewID)
-  }
+  n_preenchidas <- sum(is.na(tb_certificado$id_osc) & 
+                         !is.na(tb_certificado$id_osc_idControl))
   
-  # Checa Chaves Primárias únicas e não nulas:
+  tb_certificado <- tb_certificado |> 
+    mutate(id_osc = coalesce(id_osc, id_osc_idControl)) |> 
+    select(-id_osc_idControl)
+  
+  message("Linhas com id_osc preenchido agora: ", n_preenchidas)
+  message("Linhas ainda sem id_osc (CNPJ fora do idControl): ", 
+          sum(is.na(tb_certificado$id_osc)))
+  
+  ## Checagens finais ####
+  
+  # Nenhuma linha pode ser criada ou perdida:
+  assert_that(nrow(tb_certificado) == n_linhas,
+              msg = "O número de linhas de tb_certificado mudou!")
+  
+  # Chave primária (id_certificado) única e não nula:
   Check_PK_Rules(tb_certificado$id_certificado)
   
-  # Remove strings vazias ("")
-  tb_certificado <- Empty2NA(tb_certificado)
+  ## Salva arquivo Backup ####
+  if(definicoes$salva_backup) saveRDS(tb_certificado, path_file_cert)
   
-  if(definicoes$salva_backup) {
-    # Salva Backup
-    PathFile <- paste0(DirName, "output_files/tb_certificado.RDS")
-    saveRDS(tb_certificado, PathFile)
-    
-    if(!definicoes$att_teste) {
-      # Registra novo arquivo salvo
-      BackupsFiles <- BackupsFiles %>% 
-        add_row(
-          ControleAt_Id = paste0(Att_Atual$At_id[1], "_10"), 
-          FileFolder = paste0(DirName, "output_files/"), 
-          FileName = "tb_certificado.RDS", 
-          FileSizeMB = file.size(paste0(DirName, "output_files/tb_certificado.RDS"))/1024000 
-        )
-    }
-  }
-   
-  # Atualiza realização de processos:
-    
   # Atualiza controle de processos ####
-  processos_att_atual <- unique(c(processos_att_atual[processos_att_atual != 100], 101))
+  processos_att_atual <- unique(
+    c(processos_att_atual[processos_att_atual != 100], 101))
   
   # Atualiza controle de processos (tb_processos_atualizacao)  
   if(!definicoes$att_teste) atualiza_processos_att(
     TipoAtt = "fim", 
     id_att = id_presente_att, 
-    id_processo = 10)
+    id_processo = 10, 
+    path_file_backup = if(definicoes$salva_backup) path_file_cert else NULL)
   
-  rm(tb_certificado, tb_id_certificados, Empty2NA, Check_PK_Rules, idControl)
+  # Limpa a memória (tb_certificado fica em memória só se não foi salvo em
+  # disco, para as etapas seguintes):
+  rm(path_file_cert, path_idControl, idControl, n_linhas, n_conflito,
+     n_preenchidas, Check_PK_Rules)
+  if(definicoes$salva_backup) rm(tb_certificado)
   gc()
-  # ls()
+  
   message("Fim : ", format(now(), "%Y-%m-%d %H:%M:%S"))
+  
+} else {
+  
+  # Caso o processo já tenha sido feito anteriormente ####
+  assert_that(
+    exists("tb_certificado") || 
+      file.exists(glue("{diretorio_att}output_files/tb_certificado.RDS")),
+    msg = glue("Não foi encontrado o objeto ou arquivo 'tb_certificado' da ",
+               "atualização. Verifique porque o processo 10 consta como ",
+               "concluído sem ele!")) %>% 
+    if(.)  message("id_osc dos certificados já atribuído anteriormente")
+  
 }
 
 
