@@ -302,7 +302,8 @@ if(!exists('tb_quadro_societario')) {
 # Corrige tipos de dado
 tb_quadro_societario[["id_osc"]] <- as.integer(tb_quadro_societario[["id_osc"]])
 
-# Histórico e exclusão de quem saiu do quadro societário ####
+# Histórico e exclusão de quem saiu do quadro societário:
+
 # Regra de negócio: tb_quadro_societario guarda só o quadro atual das
 # organizações ativas. Quem saiu (ou está em organização inativa) vai para
 # tb_quadro_societario_historico, com a data de saída, e é excluído da tabela.
@@ -469,7 +470,7 @@ Atualizacao <- AtualizaDados(Conexao = conexao_mosc,
 
 assert_that(Atualizacao)
 
-# Relatório de contagens do quadro societário ####
+# Relatório de contagens do quadro societário
 n_depois <- tbl(conexao_mosc, "tb_quadro_societario") |> 
   count() |> pull(n) |> as.numeric()
 
