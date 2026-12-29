@@ -33,14 +33,14 @@ definicoes$schema_receita <- "rfb_unificado"
 # (escolher entre homologação e produção)
 # As chaves deve estar em: "src/specificFunctions/01_setup_atualizacao.R"
 # Opções: 'Produção' | 'Homologação'
-definicoes$Banco_Atualização <- "Homologação" 
+definicoes$Banco_Atualização <- "Produção" 
 
 # Arquivo JSON com as chaves de acesso ao banco de dados da RFB e da RAIS:
 definicoes$credenciais_rfb <- "keys/rais_2019_MuriloJunqueira.json"
 
 # Adiciona um comentário para a atualização
 definicoes$tx_att_comentarios <- glue::glue(
-  "Atualização com os dados de novembro/2026"
+  "Atualização com os dados de dezembro/2026"
   )
 
 # Essa atualização é teste? 
@@ -101,6 +101,9 @@ source("src/specificFunctions/09_desmembramento_base_rfb.R")
 
 # Insere Dados da RAIS
 source("src/specificFunctions/10_insere_dados_rais.R")
+
+# Insere id_osc nos novos certificados
+source("src/specificFunctions/10b_atualiza_certificados.R")
 
 # Insere Dados do quadro societário
 source("src/specificFunctions/10c_insere_quadro_societario.R")
