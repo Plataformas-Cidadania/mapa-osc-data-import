@@ -227,6 +227,7 @@ if (nrow(novos_certificados) > 0) {
     novos_certificados, 
     by = "cd_certificado", 
     conflict = "ignore", 
+    copy = TRUE,
     in_place = TRUE)
 }
 
