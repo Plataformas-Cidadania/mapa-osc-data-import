@@ -38,10 +38,10 @@ Execução na produção: 2026-12-29 12:42 a 13:21.
 - Etapa 10c: quadro societário com ids reaproveitados e presidente único (59092f5).
 - Etapas 04a e 10d reaproveitam arquivos já baixados (CNES, SALIC, Transfere.gov) (8cc1a8c, 4c3acd6).
 - `AtualizaDados` reescrito em lote e etapas 06 a 13 ajustadas (60c943d, d04cd0a, d2fe64e, c799064, a31cec7).
-- Coordenador e conexões aos bancos (75406c3, d039aa2).
+- Coordenador e conexões aos bancos (75406c3, d039aa2); após a execução na produção, `Banco_Atualização` volta para Homologação (51a8cc2).
 - Ajustes de geolocalização, download da RFB e conexões (984521e).
 - Criação do `AGENTS.md` e `osc_restritas.RDS` (b8213d3, 2026-10-28).
-- `ToDoAtualizacao.txt` e `log.txt` removidos do repositório (cd80671); substituídos por `checklist_atualizacao.md`, `to_do_script.md` e este arquivo.
+- `ToDoAtualizacao.txt` e `log.txt` removidos do repositório (cd80671); substituídos por `checklist_atualizacao.md` (a607107), `to_do_script.md` (6eb8aeb) e este arquivo (373a6bc).
 
 ## 2026_05 - 2026-08-06
 
