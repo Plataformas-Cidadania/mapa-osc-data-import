@@ -33,7 +33,7 @@ definicoes$schema_receita <- "rfb_unificado"
 # (escolher entre homologação e produção)
 # As chaves deve estar em: "src/specificFunctions/01_setup_atualizacao.R"
 # Opções: 'Produção' | 'Homologação'
-definicoes$Banco_Atualização <- "Produção" 
+definicoes$Banco_Atualização <- "Homologação" 
 
 # Arquivo JSON com as chaves de acesso ao banco de dados da RFB e da RAIS:
 definicoes$credenciais_rfb <- "keys/rais_2019_MuriloJunqueira.json"
